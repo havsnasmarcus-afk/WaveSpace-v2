@@ -1,0 +1,6 @@
+.git
+vendor
+tests
+config/db.local.php
+*.md
+.DS_Store

@@ -3,7 +3,14 @@
 Surf-locker rental: map of beaches, booking with a simulated card payment, 4-digit access code in "My locker".
 PHP 7.4+ (PDO pgsql) · PostgreSQL · Tailwind (CDN) + vanilla JS.
 
-## Deploy on gnomo.fe.up.pt
+## Deploy on Render (public – used from Assignment 3)
+1. Render → **New Postgres** (free, PostgreSQL 16). Load the tables once from your Mac:
+   `psql "<External Database URL>" -f schema.sql`
+2. Render → **New Web Service** → this GitHub repo → Language **Docker** → Instance type **Free**.
+3. Environment variable `DATABASE_URL` = the database's **Internal Database URL**. Deploy.
+Every push to `main` redeploys automatically. Free services sleep after ~15 min idle (first request ~50 s).
+
+## Deploy on gnomo.fe.up.pt (FEUP network / VPN only)
 1. Copy `config/db.local.example.php` to `config/db.local.php` and fill in YOUR database login
    (`dsn` = `pgsql:host=...;dbname=mesg2604`, `user`, `pass`). Never commit/share this file. Keep `'debug' => true` only while setting up.
 2. Run `schema.sql` on the database (psql or the school's SQL tool). WARNING: it drops and recreates the `wavespace` schema (all its data).

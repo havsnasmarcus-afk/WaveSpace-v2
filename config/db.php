@@ -26,9 +26,14 @@ function ws_config(): array
             'schema' => 'wavespace',
             'debug'  => false,
         ];
+        // Hosted (Render etc.): one DATABASE_URL like postgresql://user:pass@host:5432/dbname
+        $url = getenv('DATABASE_URL');
+        if (getenv('WS_DB_DSN') === false && $url) {
+            $cfg = array_merge($cfg, ws_parse_database_url($url));
+        }
         $local = __DIR__ . '/db.local.php';
-        // When WS_DB_DSN is set (e.g. by phpunit.xml) the env vars win, so tests can never hit the real database.
-        if (getenv('WS_DB_DSN') === false && is_file($local)) {
+        // When WS_DB_DSN or DATABASE_URL is set, the env vars win: tests and hosted deploys never read db.local.php.
+        if (getenv('WS_DB_DSN') === false && !$url && is_file($local)) {
             $over = require $local;
             if (is_array($over)) {
                 $cfg = array_merge($cfg, $over);
@@ -36,6 +41,23 @@ function ws_config(): array
         }
     }
     return $cfg;
+}
+
+/** Turns postgresql://user:pass@host:port/db?sslmode=require into PDO settings. */
+function ws_parse_database_url(string $url): array
+{
+    $p = parse_url($url);
+    if ($p === false || !isset($p['host'], $p['path']) || !in_array($p['scheme'] ?? '', ['postgres', 'postgresql'], true)) {
+        throw new RuntimeException('DATABASE_URL is not a valid postgres:// URL.');
+    }
+    parse_str($p['query'] ?? '', $q);
+    $dsn = 'pgsql:host=' . $p['host'] . ';port=' . ($p['port'] ?? 5432) . ';dbname=' . ltrim($p['path'], '/');
+    // External hostnames (contain a dot) need TLS; Render's internal hostnames do not
+    $ssl = $q['sslmode'] ?? (strpos($p['host'], '.') !== false ? 'require' : '');
+    if ($ssl !== '') {
+        $dsn .= ';sslmode=' . $ssl;
+    }
+    return ['dsn' => $dsn, 'user' => rawurldecode($p['user'] ?? ''), 'pass' => rawurldecode($p['pass'] ?? '')];
 }
 
 function ws_debug(): bool

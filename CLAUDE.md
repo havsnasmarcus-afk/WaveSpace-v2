@@ -3,7 +3,10 @@
 Read this file and `SPEC.md` before every task. Every change must satisfy the acceptance criteria in `SPEC.md`.
 
 ## 1. Tech stack (fixed – do not introduce others)
-- **Backend:** PHP 7.4+ (Apache on gnomo.fe.up.pt), PDO with `pdo_pgsql`. No PHP frameworks, no Composer runtime dependencies.
+- **Backend:** PHP 7.4+ (Apache), PDO with `pdo_pgsql`. No PHP frameworks, no Composer runtime dependencies.
+- **Hosting:** Render (Docker, see `Dockerfile`) + Render PostgreSQL – public on the internet, needed for the
+  Assignment 3 integration. gnomo.fe.up.pt is only reachable inside the FEUP network/VPN and is kept as a backup.
+  Config comes from `DATABASE_URL` on Render, from `config/db.local.php` on gnomo.
 - **Database:** PostgreSQL. All tables live in the `wavespace` schema.
 - **Frontend:** static HTML pages + vanilla JavaScript (ES modules) + Tailwind CSS (CDN). Leaflet for maps.
 - **Testing:** PHPUnit 9 (dev-only, via Composer) + the manual checklist in `TESTING.md`.

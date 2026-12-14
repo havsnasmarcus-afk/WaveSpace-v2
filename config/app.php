@@ -31,7 +31,9 @@ function ws_start_session(): void
     // api scripts live in <site>/api/, so the site base path is two levels up from the script
     $script = str_replace('\\', '/', (string) ($_SERVER['SCRIPT_NAME'] ?? '/'));
     $base   = rtrim(dirname(dirname($script)), '/') . '/';
-    $secure = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
+    // Behind Render's proxy HTTPS ends at the proxy, which says so in X-Forwarded-Proto
+    $secure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
     session_name('wavespace_sid');
     ini_set('session.use_strict_mode', '1');
     if (PHP_VERSION_ID >= 70300) {
