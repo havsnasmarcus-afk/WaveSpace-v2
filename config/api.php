@@ -14,7 +14,9 @@ set_exception_handler(function (Throwable $t): void {
     $state = (string) $t->getCode();
     if ($t instanceof DbConnectException) {
         $code = 'db_connect';
-        $msg  = 'The server cannot connect to the database. Check config/db.local.php (host, database, user, password).';
+        $msg  = getenv('DATABASE_URL')
+            ? 'The server cannot connect to the database. Check the DATABASE_URL environment variable (same region? internal vs external URL?).'
+            : 'The server cannot connect to the database. Set DATABASE_URL (hosted) or check config/db.local.php (gnomo).';
     } elseif ($t instanceof PDOException && in_array($state, ['42P01', '42703', '3F000'], true)) {
         $code = 'db_schema';
         $msg  = 'The database tables are missing or out of date. Run schema.sql on your database.';
