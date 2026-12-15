@@ -4,3 +4,7 @@ tests
 config/db.local.php
 *.md
 .DS_Store
+# one-time setup scripts for gnomo – must never be public on Render (install.php?force=yes wipes the DB)
+public/api/install.php
+public/api/check.php
+public/api/migrate.php

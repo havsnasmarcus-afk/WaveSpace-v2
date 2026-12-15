@@ -8,8 +8,15 @@ PHP 7.4+ (PDO pgsql) · PostgreSQL · Tailwind (CDN) + vanilla JS.
    `psql "<External Database URL>" -f schema.sql`
 2. Render → **New Web Service** → this GitHub repo → Language **Docker** → Instance type **Free**.
 3. Environment variable `DATABASE_URL` = the database's **Internal Database URL**. Deploy.
-4. Stories from Writy (optional): `WRITY_STORIES_URL` = full URL of Writy's stories endpoint, `WRITY_API_KEY` = shared key
-   (contract: `docs/WRITY_API.md`). Without them the Stories page says "coming soon".
+4. For the database tables added in Assignment 3, run once on an existing database (keeps all data):
+   `psql "<External Database URL>" -f migrations/002_sessions_reflections.sql`
+5. Writy integration (contract: `docs/integration.md`) – environment variables, never in git:
+   | Variable | Meaning |
+   |---|---|
+   | `WAVESPACE_API_KEY` | key Writy must send to `GET /api/v1/reflections/{id}` (long random string) |
+   | `WAVESPACE_URL` | our public URL, e.g. `https://wavespace-v2.onrender.com` |
+   | `WRITY_API_URL` | Writy's base URL, e.g. `https://writingdemo.onrender.com` – **unset = built-in demo stand-in at `/mock-writy/`** |
+   | `WRITY_API_KEY` | key WaveSpace sends to Writy's API |
 Every push to `main` redeploys automatically. Free services sleep after ~15 min idle (first request ~50 s).
 
 ## Deploy on gnomo.fe.up.pt (FEUP network / VPN only)

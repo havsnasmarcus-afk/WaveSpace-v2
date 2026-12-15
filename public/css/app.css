@@ -126,3 +126,37 @@ dialog#staff-dialog { max-width: 32rem; }
 
 /* The hidden attribute must win over .btn / .flex display rules */
 [hidden] { display: none !important; }
+
+/* ---- Surf sessions (US8) ------------------------------------------------------------------- */
+.session-open { background: var(--sage); border: 1px solid #c9d8c9; border-radius: 14px; }
+.pulse { display: inline-block; width: .7rem; height: .7rem; border-radius: 999px; background: #2f8a4b; box-shadow: 0 0 0 0 rgba(47, 138, 75, .5); animation: pulse 2s infinite; }
+@keyframes pulse { 70% { box-shadow: 0 0 0 .55rem rgba(47, 138, 75, 0); } 100% { box-shadow: 0 0 0 0 rgba(47, 138, 75, 0); } }
+@media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
+
+/* ---- Reflection editor: Writy's own look (tokens from writingdemo.onrender.com), so writing here
+        feels like writing in Writy (US9). Scoped to .writy so WaveSpace's styles stay untouched. ---- */
+.writy { --w-ink: #122443; --w-muted: #465672; --w-blue: #1755c7; --w-blue-dark: #1244a1; --w-line: #d6e0f0; --w-wash: #f3f7fd; --w-red: #9c2635;
+  color: var(--w-ink); font: 100%/1.5 "Segoe UI", system-ui, sans-serif; background: var(--w-wash); border-radius: 1.4rem; padding: clamp(.75rem, 3vw, 1.5rem); }
+.writy h2 { font-size: clamp(1.6rem, 4.5vw, 2.4rem); letter-spacing: -.035em; line-height: 1.08; font-weight: 700; }
+.writy .w-muted { color: var(--w-muted); }
+.writy .writing-paper { display: grid; gap: .55rem; padding: clamp(1rem, 4vw, 2.4rem); border: 1px solid var(--w-line); border-radius: 1.2rem; background: #fff; box-shadow: 0 .8rem 2.5rem #20417110; }
+.writy label { color: var(--w-muted); font-weight: 650; font-size: .9rem; }
+.writy .w-title { width: 100%; border: 0; border-bottom: 1px solid var(--w-line); padding: .35rem 0 .6rem; font: inherit; font-size: clamp(1.45rem, 4vw, 2.25rem); font-weight: 700; color: var(--w-ink); background: transparent; }
+.writy .w-body { width: 100%; min-height: 15rem; border: 0; resize: vertical; padding: .35rem 0; font: inherit; font-size: 1.07rem; line-height: 1.7; color: var(--w-ink); background: transparent; }
+.writy .w-title::placeholder, .writy .w-body::placeholder { color: #8391a8; }
+.writy .writing-counts { color: var(--w-muted); font-size: .9rem; }
+.writy .writing-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: .65rem; }
+.writy .button { display: inline-flex; align-items: center; justify-content: center; min-height: 2.75rem; padding: .6rem 1rem; border: 1px solid var(--w-blue); border-radius: .55rem; background: var(--w-blue); color: #fff; font: inherit; font-weight: 650; cursor: pointer; text-decoration: none; }
+.writy .button:hover:not(:disabled) { background: var(--w-blue-dark); border-color: var(--w-blue-dark); }
+.writy .button-outline { background: #fff; color: var(--w-blue); border-color: var(--w-line); }
+.writy .button-outline:hover:not(:disabled) { background: #e7effc; }
+.writy .button:disabled { opacity: .6; cursor: not-allowed; }
+.writy .button-quiet { background: none; border: 0; color: var(--w-muted); text-decoration: underline; text-underline-offset: 3px; font: inherit; cursor: pointer; padding: .6rem .4rem; min-height: 2.75rem; margin-right: auto; }
+.writy :focus-visible { outline: 3px solid #264fc3; outline-offset: 2px; }
+.writy .w-title:focus-visible, .writy .w-body:focus-visible { outline: none; box-shadow: inset 0 -2px 0 #264fc3; }
+.writy .w-note { background: #fff7e6; border: 1px solid #f0d9a8; color: #5b4300; border-radius: .7rem; padding: .7rem .9rem; font-size: .95rem; }
+
+/* Session list in the rental history */
+.session-row + .session-row { border-top: 1px solid var(--line); }
+.writy-link { color: #1755c7; font-weight: 650; text-decoration: underline; text-underline-offset: 3px; }
+.writy-chip { display: inline-block; font-size: .8rem; font-weight: 650; padding: .1rem .55rem; border-radius: 999px; background: #e7effc; color: #1244a1; }

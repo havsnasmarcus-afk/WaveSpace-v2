@@ -92,7 +92,11 @@ export const api = {
     return data.locations.map(normalizeLocation);
   },
   mySubscriptions: () => request('my_subscriptions.php'),
-  stories: (limit = 12) => request(`stories.php?limit=${Number(limit)}`),
+  stories: (limit = 12, beachId = null) =>
+    request(`stories.php?limit=${Number(limit)}${beachId ? `&beach_id=${Number(beachId)}` : ''}`),
+  // Surf sessions (US8) and reflections that can be sent to Writy (US9)
+  lockerSession: (action, subscription_id) => request('locker_session.php', { method: 'POST', body: { action, subscription_id } }),
+  reflection: (action, payload = {}) => request('reflections.php', { method: 'POST', body: { ...payload, action } }),
   book: (payload) => request('process_booking.php', { method: 'POST', body: payload }),
   manage: (payload) => request('manage_subscription.php', { method: 'POST', body: payload }),
   // Staff back office (403 for anyone who is not staff/admin)

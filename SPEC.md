@@ -69,10 +69,28 @@ password reset, multiple languages, reviews.
 *As a surfer, I want to read stories from the Writy writing community inside WaveSpace so that I get to know the
 beaches and the people who surf them.*
 - A **Stories** tab in the header, for everyone (no login). [M]
-- Stories come from Writy's REST API, called by WaveSpace's server with an API key; the browser never calls Writy. Contract: `docs/WRITY_API.md`. [A `WrityClientTest::testSendsApiKeyAndLimit`, `testValidStoryFollowsTheContract`]
+- Stories come from Writy's REST API, called by WaveSpace's server with an API key; the browser never calls Writy. Contract: `docs/integration.md`. [A `WrityClientTest::testSendsApiKeyAndLimit`, `testValidStoryFollowsTheContract`]
 - Each story shows title, author, date, a short excerpt, the WaveSpace beach it is about (if tagged) and a "Read on Writy" link. [M]
 - Bad data from Writy is cleaned or skipped: no HTML, no `javascript:` links, stories without id/title hidden. [A `testStoriesWithoutIdOrTitleAreSkipped`, `testHtmlIsStrippedAndLongTextShortened`, `testDangerousLinksAndBadFieldsAreDropped`]
-- If Writy is down, slow (> 8 s), refuses the key or breaks the format, WaveSpace shows the last saved stories with a notice, or a friendly message – the rest of WaveSpace keeps working. [A `testWhenWrityIsDownTheLastStoriesAreShownAsStale`, `testTimeoutWithoutCacheIsReported`, `testWrongApiKeyIsReported`, `testNonJsonAnswerBreaksTheContract`] [M]
+- Each beach on the map shows up to 3 stories written about that beach (`beach_id`). [A `testStoryAboutAnotherBeachIsNeverShownOnThisBeach`] [M]
+- If Writy is down, slow (> 10 s), refuses the key or breaks the format, WaveSpace shows the last saved stories with a notice, or a friendly message – the rest of WaveSpace keeps working. [A `testWhenWrityIsDownTheLastStoriesAreShownAsStale`, `testTimeoutWithoutCacheIsReported`, `testWrongApiKeyIsReported`, `testNonJsonAnswerBreaksTheContract`] [M]
+
+### US8 – Open and close my locker (Assignment 3)
+*As a surfer, I want to open my locker from my phone and close it when I'm done, so that I can start and end a surf session.*
+- "Open locker" on an active locker stores the open time and shows "Locker #X is open" with the time. [A `LockerSessionTest::testOwnerCanOpenAndClose`] [M]
+- "Close locker – I've finished surfing" ends the session. [A same] [M]
+- Only the owner can open/close; revoked lockers cannot be opened. [A `testOnlyTheOwnerCanOpen`, `testOnlyTheOwnerCanClose`, `testRevokedLockerCannotBeOpened`]
+- Double clicks and page refreshes never change the state twice (one open session per locker, enforced by a partial unique index). [A `testDoubleClickOnOpenDoesNotCreateASecondSession`, `testDoubleClickOnCloseKeepsTheFirstCloseTime`, `testDatabaseRefusesTwoOpenSessionsForOneLocker`]
+
+### US9 – Reflect on my session and continue in Writy (Assignment 3 – integration)
+*As a surfer, I want to write down how my session was and keep writing it in Writy.*
+- After closing, "How was your session?" asks for a title and text, styled like Writy's editor; it can be skipped. [M]
+- One reflection per session. "Save" keeps it in WaveSpace only; saving again updates it. [A `ReflectionTest::testOneReflectionPerSessionSavingAgainUpdatesIt`, `testOnlyAfterTheLockerIsClosed`, `testTitleAndBodyAreRequired`]
+- "Save to Writy" saves in WaveSpace first, then sends the user to Writy's import page with a one-time token (random, 10 min, single use). [A `testTokenIsStoredOnlyAsAHash`, `testNewTransferCancelsTheOldLink`] [M]
+- Writy's server fetches it from `GET /api/v1/reflections/{id}` with our API key + the token: 401 bad key, 403 token not for this reflection, 404, 409 reused, 410 expired; no personal data in the answer. [A `ReflectionTest`, `ReflectionApiHttpTest`]
+- Back in WaveSpace, our server asks Writy whether the import happened; then the session shows "Continue writing in Writy →" instead of "Save to Writy" – never a second copy. Edits in Writy are not synced back. [A `testImportedReflectionIsLockedSoNoDuplicateIsCreated`, `WrityClientTest::testImportedReturnsContinueLink`] [M]
+- If Writy is asleep: "Writy is waking up, try again in a moment" – the reflection stays saved. [A `testWrityBeingDownNeverLosesTheReflection`, `testSlowWrityDuringImportCheckIsReported`] [M]
+- Saved reflections are shown next to their session in "Surf sessions" on My locker. [A `LockerSessionTest::testHistoryListsSessionsWithTheirReflection`] [M]
 
 ## 4. Data model (see `schema.sql`)
 | Table | Primary key | Foreign keys | Purpose |
@@ -83,6 +101,11 @@ beaches and the people who surf them.*
 | `subscriptions` | `id` | `user_id → users` (CASCADE), `locker_id → lockers` (RESTRICT) | rental: status, PIN, term, prices, renewal date, auto-renew, card last 4 |
 | `payments` | `id` | `subscription_id → subscriptions` (CASCADE) | every charge, `paid`/`failed` |
 | `support_requests` | `id` | `user_id → users` (CASCADE), `subscription_id → subscriptions` (SET NULL) | help form messages |
+| `locker_sessions` | `id` | `subscription_id → subscriptions` (CASCADE), `user_id → users` (CASCADE) | open/close times; one open session per locker |
+| `reflections` | `id` | `session_id → locker_sessions` (CASCADE, unique), `user_id → users` (CASCADE) | one reflection per session |
+| `writy_transfers` | `id` | `reflection_id → reflections` (CASCADE), `user_id → users` (CASCADE) | one-time tokens (SHA-256), expiry, use, Writy import status |
+| `writy_story_cache` | `id` | – | last good answer from Writy's stories API (fallback) |
+| `mock_writy_stories` | `id` | `transfer_id`, `reflection_id` (CASCADE), `beach_id → locations` (SET NULL) | only for the demo stand-in of Writy |
 
 Key invariants enforced by the database: PIN present ⇔ status `active`; at most one `active`
 subscription per locker (partial unique index); prices > 0; term ∈ {1, 3, 12}.

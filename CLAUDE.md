@@ -29,14 +29,18 @@ WaveSpace-v2/
 ├── src/                    # ALL business logic, no HTTP code here
 │   ├── LockerService.php   # availability, booking, PIN, renewals, revoke, card validation
 │   ├── StaffService.php    # KPIs, staff accounts, beaches/lockers inventory, NIF validation
-│   └── WrityClient.php     # Writy stories API client: timeout, validation, cache fallback (US7)
-├── docs/WRITY_API.md       # contract between Writy and WaveSpace (shared with the Writy team)
+│   ├── LockerSessionService.php # open/close locker sessions, history (US8)
+│   ├── ReflectionService.php    # reflections, one-time transfer tokens, GET /api/v1/reflections (US9)
+│   └── WrityClient.php     # Writy API client: stories + import status, 10 s timeout, validation, DB cache (US7/US9)
+├── docs/integration.md     # contract between Writy and WaveSpace (shared with the Writy team)
 ├── public/                 # the only folder served by Apache (→ public_html/)
 │   ├── index.html          # Map: beaches + free lockers
 │   ├── booking.html        # Book: size, term, simulated card payment
 │   ├── account.html        # My locker: PIN, renewal, billing, payments, support
 │   ├── staff.html          # Staff back office (staff/admin only)
 │   ├── stories.html        # Stories from Writy (via api/stories.php, never directly from the browser)
+│   ├── api/v1/             # versioned API for OTHER systems (API-key auth, {"error":{code,message}})
+│   ├── mock-writy/         # demo stand-in for Writy, only active while WRITY_API_URL is unset
 │   ├── api/*.php           # thin endpoints: validate method/CSRF/auth → call src/ → JSON
 │   ├── js/*.js             # one module per page + shared api.js, ui.js, nav.js, auth.js
 │   └── css/app.css
@@ -56,7 +60,8 @@ by other applications in the next assignments. The layering rules below did not 
 
 ## 4. Database conventions
 - `snake_case` names; every table has `id SERIAL PRIMARY KEY`; every FK has an explicit `ON DELETE` rule.
-- Money is stored as integer **cents**. Dates as `DATE`, timestamps as `TIMESTAMP`.
+- Money is stored as integer **cents**. Dates as `DATE`, timestamps as `TIMESTAMP`
+  (`TIMESTAMPTZ` for data exchanged with other systems; APIs output ISO 8601 UTC).
 - Business invariants are enforced in the database too (CHECK constraints, partial unique index on active subscriptions).
 - **Always** PDO prepared statements with bound parameters for anything coming from the user.
 - Multi-step writes (booking, revoke, renewals) run in a transaction and lock rows with `FOR UPDATE`.
@@ -79,7 +84,8 @@ by other applications in the next assignments. The layering rules below did not 
 - Every call has a timeout; every answer is validated against the contract in `docs/` before use.
 - External data is untrusted: strip HTML, allow only http(s) links, escape on output.
 - A failing partner must never break WaveSpace's own features: degrade to cached data or a friendly message.
-- Contract changes: update `docs/WRITY_API.md`, the tests and `tests/mock_writy.php` together.
+- Contract changes: update `docs/integration.md`, the tests and `public/mock-writy/` together.
+- Tokens handed to other systems: random, stored only as a hash, short-lived, single use (burnt atomically).
 
 ## 7. Workflow for the agent
 1. Restate which `SPEC.md` story/criterion the change serves. If none, ask before building it (stay in MVP scope).

@@ -11,18 +11,13 @@ require_once __DIR__ . '/../src/WrityClient.php';
  */
 final class WrityClientTest extends TestCase
 {
-    private string $cache;
+    private ArrayStoryCache $cache;
     private array $calls = [];
 
     protected function setUp(): void
     {
-        $this->cache = sys_get_temp_dir() . '/ws_writy_test_' . uniqid() . '.json';
+        $this->cache = new ArrayStoryCache();   // production uses DbStoryCache (table writy_story_cache)
         $this->calls = [];
-    }
-
-    protected function tearDown(): void
-    {
-        @unlink($this->cache);
     }
 
     /** A fake Writy that answers with the given status/body (or throws, to simulate a timeout). */
@@ -35,7 +30,7 @@ final class WrityClientTest extends TestCase
             }
             return ['status' => $status, 'body' => $body];
         };
-        return new WrityClient('https://writy.test/api/v1/stories', $key, $transport, $this->cache);
+        return new WrityClient('https://writy.test', $key, $this->cache, $transport);
     }
 
     private function body(array $stories): string
@@ -68,6 +63,8 @@ final class WrityClientTest extends TestCase
     {
         $this->client(200, $this->body([]))->latest(7);
         $this->assertSame('https://writy.test/api/v1/stories?limit=7', $this->calls[0]['url']);
+        $this->client(200, $this->body([]))->latest(7, 3);
+        $this->assertSame('https://writy.test/api/v1/stories?limit=7&beach_id=3', $this->calls[1]['url']);
         $this->assertContains('Authorization: Bearer k3y', $this->calls[0]['headers']);
     }
 
@@ -148,13 +145,65 @@ final class WrityClientTest extends TestCase
     {
         $this->client(200, $this->body([$this->story()]))->latest(5);
         // make the cache old, then Writy times out
-        $c = json_decode(file_get_contents($this->cache), true);
-        $c['saved'] -= WrityClient::CACHE_TTL + 1;
-        file_put_contents($this->cache, json_encode($c));
+        $this->cache->items['stories:all']['saved'] -= WrityClient::CACHE_TTL + 1;
         $r = $this->client(new RuntimeException('timed out'))->latest(5);
         $this->assertSame('cache', $r['source']);
         $this->assertTrue($r['stale']);
         $this->assertSame('42', $r['stories'][0]['id']);
         $this->assertArrayHasKey('warning', $r);
+    }
+
+    public function testStoryAboutAnotherBeachIsNeverShownOnThisBeach(): void
+    {
+        $r = $this->client(200, $this->body([$this->story(['id' => 1, 'beach_id' => 3]), $this->story(['id' => 2, 'beach_id' => 5])]))->latest(5, 3);
+        $this->assertSame(['1'], array_column($r['stories'], 'id'));
+    }
+
+    // ---- import status (step 5 of the "Save to Writy" flow) ------------------------------------
+
+    public function testImportedReturnsContinueLink(): void
+    {
+        $r = $this->client(200, json_encode(['transfer_id' => 9, 'status' => 'imported', 'continue_url' => 'https://writy.test/?page=story&id=5']))->importStatus(9);
+        $this->assertSame(['status' => 'imported', 'continue_url' => 'https://writy.test/?page=story&id=5'], $r);
+        $this->assertSame('https://writy.test/api/v1/imports/9', $this->calls[0]['url']);
+    }
+
+    public function testNotImportedYetIsPending(): void
+    {
+        $this->assertSame(['status' => 'pending', 'continue_url' => null], $this->client(404, '{"error":{"code":"not_found"}}')->importStatus(9));
+    }
+
+    public function testContinueLinkToAnotherSiteIsRejected(): void
+    {
+        $r = $this->client(200, json_encode(['status' => 'imported', 'continue_url' => 'https://evil.test/phish']))->importStatus(9);
+        $this->assertSame('imported', $r['status']);
+        $this->assertNull($r['continue_url']);
+    }
+
+    public function testUnknownImportStatusBreaksTheContract(): void
+    {
+        $this->expectException(WrityUnavailable::class);
+        $this->client(200, json_encode(['status' => 'done!']))->importStatus(9);
+    }
+
+    public function testSlowWrityDuringImportCheckIsReported(): void
+    {
+        $this->expectException(WrityUnavailable::class);
+        $this->expectExceptionMessage('did not answer in time');
+        $this->client(new RuntimeException('Operation timed out after 10 seconds'))->importStatus(9);
+    }
+
+    public function testTimeoutIsTenSeconds(): void
+    {
+        $this->assertSame(10, WrityClient::TIMEOUT);
+    }
+
+    public function testAuthorAsObjectWithNameOrDisplayName(): void
+    {
+        $r = $this->client(200, $this->body([
+            $this->story(['id' => 1, 'author' => ['name' => 'Rita S.']]),
+            $this->story(['id' => 2, 'author' => ['display_name' => 'Joe']]),
+        ]))->latest(5);
+        $this->assertSame(['Rita S.', 'Joe'], array_column($r['stories'], 'author'));
     }
 }

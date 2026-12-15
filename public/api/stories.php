@@ -2,16 +2,12 @@
 declare(strict_types=1);
 require_once __DIR__ . '/_boot.php';
 
-// Stories from Writy (SPEC US7). Public read: no login needed. WaveSpace calls Writy server-to-server.
+// Public stories from Writy (SPEC US7), optionally about one beach. WaveSpace's server calls Writy, never the browser.
 api_method('GET');
-
-$client = WrityClient::fromEnv();
-if ($client === null) {
-    json_out(['error' => 'Stories from Writy are not connected yet.', 'errors' => [], 'code' => 'writy_unconfigured'], 503);
-}
+$beach = filter_var($_GET['beach_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: null;
 
 try {
-    json_out($client->latest((int) ($_GET['limit'] ?? 12)) + ['provider' => 'Writy']);
+    json_out(writy_client()->latest((int) ($_GET['limit'] ?? 12), $beach) + ['provider' => 'Writy', 'mock' => writy_is_mock()]);
 } catch (WrityUnavailable $e) {
-    json_out(['error' => 'Writy is not answering right now. ' . $e->getMessage(), 'errors' => [], 'code' => 'writy_unavailable'], 503);
+    json_out(['error' => 'Writy is waking up, try again in a moment.', 'errors' => [], 'code' => 'writy_unavailable'], 503);
 }

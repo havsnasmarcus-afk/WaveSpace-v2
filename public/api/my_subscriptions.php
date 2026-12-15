@@ -45,4 +45,12 @@ $payments = array_map(static fn(array $p): array => [
     'created_at' => $p['created_at'], 'location' => $p['location_name'],
 ], $st->fetchAll());
 
-json_out(['user' => $user, 'subscriptions' => $subs, 'payments' => $payments]);
+// Surf sessions per locker (SPEC US8/US9): open/closed state + the reflection written afterwards
+$history = LockerSessionService::history(db(), (int) $user['id']);
+foreach ($subs as &$sub) {
+    $sub['sessions'] = $history[$sub['id']] ?? [];
+    $sub['open_session'] = ($sub['sessions'][0]['is_open'] ?? false) ? $sub['sessions'][0] : null;
+}
+unset($sub);
+
+json_out(['user' => $user, 'subscriptions' => $subs, 'payments' => $payments, 'writy_mock' => writy_is_mock()]);

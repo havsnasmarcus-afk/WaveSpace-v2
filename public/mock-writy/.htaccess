@@ -1,0 +1,6 @@
+# Writy stand-in: same URL shapes as the real Writy API
+RewriteEngine On
+RewriteCond %{HTTP:Authorization} .
+RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+RewriteRule ^api/v1/imports/([0-9]+)/?$ api.php?route=imports&id=$1 [L,QSA]
+RewriteRule ^api/v1/stories/?$ api.php?route=stories [L,QSA]

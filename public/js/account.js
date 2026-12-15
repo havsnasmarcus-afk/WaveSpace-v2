@@ -1,4 +1,5 @@
-// My locker: status, current access code, subscription controls and help (SPEC 3.3 / 3.4).
+// My locker: status, current access code, subscription controls and help (SPEC 3.3 / 3.4),
+// open/close the locker (US8) and the "How was your session?" reflection that can go to Writy (US9).
 import { api, ApiError } from './api.js';
 import { initNav } from './nav.js';
 import { openAuth } from './auth.js';
@@ -6,7 +7,8 @@ import { SIZE_INFO, termLabel, HELP_TOPICS } from './catalog.js';
 import { $, esc, money, fmtDate, toast, renderErrors, withBusy, formatCardInput, formatExpiryInput } from './ui.js';
 
 const root = $('#locker');
-const state = { user: null, subs: [], payments: [], currentId: Number(new URLSearchParams(location.search).get('sub')) || null };
+const state = { user: null, subs: [], payments: [], writyMock: false, editor: null,
+  currentId: Number(new URLSearchParams(location.search).get('sub')) || null };
 let billingSubId = null;
 
 const current = () => state.subs.find((s) => s.id === state.currentId) || state.subs[0];
@@ -34,6 +36,215 @@ function empty() {
     </div>`;
 }
 
+
+// ---- Surf sessions + reflections (US8 / US9) -------------------------------------------------
+const fmtTime = (iso) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+const fmtWhen = (iso) => `${new Date(iso).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}, ${fmtTime(iso)}`;
+function duration(a, b) {
+  const min = Math.max(0, Math.round((new Date(b) - new Date(a)) / 60000));
+  return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')} min`;
+}
+const counts = (text) => {
+  const t = text.trim();
+  const words = t ? t.split(/\s+/).length : 0;
+  return `${words} ${words === 1 ? 'word' : 'words'} · ${text.length} ${text.length === 1 ? 'character' : 'characters'}`;
+};
+const WRITY_STATUS = { imported: 'In Writy', sent: 'Sent to Writy', not_sent: 'Saved in WaveSpace' };
+
+function sessionPanel(s) {
+  if (s.status !== 'active') return '';
+  const o = s.open_session;
+  return o
+    ? `<div class="session-open mt-5 p-4" aria-live="polite">
+         <p class="flex items-center gap-2.5 font-bold"><span class="pulse" aria-hidden="true"></span>Locker #${esc(s.locker)} is open</p>
+         <p class="mt-1 text-[0.95rem] text-muted">Opened ${esc(fmtWhen(o.opened_at))}. Enjoy the waves!</p>
+         <button id="close-locker" class="btn btn-ocean mt-3 w-full sm:w-auto">Close locker – I've finished surfing</button>
+       </div>`
+    : `<div class="mt-5" aria-live="polite">
+         <button id="open-locker" class="btn btn-coral w-full sm:w-auto">Open locker</button>
+         <p class="mt-2 text-[0.9rem] text-muted">Simulated: unlocks Locker #${esc(s.locker)} and starts your surf session.</p>
+       </div>`;
+}
+
+function editorHtml(s) {
+  const e = state.editor;
+  if (!e || e.subId !== s.id) return '';
+  const target = state.writyMock ? 'Writy (demo stand-in)' : 'Writy';
+  return `
+    <section class="writy mt-6" aria-labelledby="refl-h">
+      <div class="writing-paper">
+        <h2 id="refl-h">How was your session?</h2>
+        <p class="w-muted">${esc(s.location)} · ${esc(e.when)}. Write it down while it is fresh – or skip, it's optional.</p>
+        <form id="refl-form" class="grid gap-2 mt-2" novalidate>
+          <div id="refl-errors" aria-live="assertive"></div>
+          ${e.note ? `<p class="w-note" role="status">${esc(e.note)}</p>` : ''}
+          <label for="refl-title">Title</label>
+          <input id="refl-title" name="title" class="w-title" maxlength="200" placeholder="Give your session a title" value="${esc(e.title)}" required>
+          <label for="refl-body" class="mt-2">Your story</label>
+          <textarea id="refl-body" name="body" class="w-body" maxlength="20000" placeholder="Start writing here…" required>${esc(e.body)}</textarea>
+          <p class="writing-counts" id="refl-counts" aria-live="polite">${counts(e.body)}</p>
+          <div class="writing-actions">
+            <button type="button" id="refl-skip" class="button-quiet">Skip</button>
+            <button type="submit" id="refl-save" class="button button-outline" value="save">Save</button>
+            <button type="submit" id="refl-writy" class="button" value="send_to_writy">Save to ${esc(target)}</button>
+          </div>
+          <p class="w-muted text-[0.85rem]">"Save" keeps it in WaveSpace only. "Save to Writy" saves it here first, then opens Writy where you can keep writing. Edits made in Writy stay in Writy.</p>
+        </form>
+      </div>
+    </section>`;
+}
+
+function sessionsHtml(s) {
+  const list = s.sessions || [];
+  if (!list.length) return '';
+  return `
+    <section class="card mt-6" aria-labelledby="ses-h">
+      <h2 id="ses-h" class="display p-6 pb-2 text-xl">Surf sessions</h2>
+      <p class="px-6 text-[0.95rem] text-muted">Every time you opened Locker #${esc(s.locker)}, with what you wrote afterwards.</p>
+      <ul class="mt-3">${list.map((x) => {
+        const r = x.reflection;
+        const time = x.is_open
+          ? `<span class="font-semibold" style="color:#2f8a4b">Open now</span> · since ${esc(fmtTime(x.opened_at))}`
+          : `${esc(fmtTime(x.opened_at))}–${esc(fmtTime(x.closed_at))} · ${duration(x.opened_at, x.closed_at)}`;
+        let actions = '';
+        if (!x.is_open && !r) {
+          actions = `<button class="link text-[0.95rem]" data-write="${x.id}">Write a reflection</button>`;
+        } else if (r && r.writy_status === 'imported') {
+          actions = r.continue_url ? `<a class="writy-link" href="${esc(r.continue_url)}">Continue writing in Writy →</a>` : '';
+        } else if (r && r.writy_status === 'sent') {
+          actions = `<button class="link text-[0.95rem]" data-check="${r.id}">Check Writy again</button>
+                     <button class="link text-[0.95rem]" data-write="${x.id}">Edit</button>`;
+        } else if (r) {
+          actions = `<button class="link text-[0.95rem]" data-write="${x.id}">Edit</button>
+                     <button class="writy-link" data-send="${x.id}" style="background:none;border:0;padding:0;font:inherit;cursor:pointer">Save to Writy →</button>`;
+        }
+        return `<li class="session-row px-6 py-4">
+          <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+            <p class="font-semibold">${esc(new Date(x.opened_at).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }))}</p>
+            <p class="text-[0.93rem] text-muted">${time}</p>
+          </div>
+          ${r ? `<div class="mt-2">
+              <p class="font-semibold">${esc(r.title)} <span class="writy-chip ml-1">${esc(WRITY_STATUS[r.writy_status] || '')}</span></p>
+              <p class="mt-1 text-[0.95rem] text-muted" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(r.body)}</p>
+            </div>` : ''}
+          ${actions ? `<div class="mt-2 flex flex-wrap gap-x-5 gap-y-1">${actions}</div>` : ''}
+        </li>`;
+      }).join('')}</ul>
+    </section>`;
+}
+
+function openEditor(s, sessionId, note = '') {
+  const x = (s.sessions || []).find((y) => y.id === sessionId);
+  if (!x) return;
+  state.editor = { subId: s.id, sessionId, title: x.reflection?.title || '', body: x.reflection?.body || '',
+    when: fmtWhen(x.opened_at), errors: [], note };
+  render();
+  $('#refl-title')?.focus();
+}
+
+function bindSessions(s) {
+  $('#open-locker')?.addEventListener('click', (e) => lockerAction(e.currentTarget, 'open', s));
+  $('#close-locker')?.addEventListener('click', (e) => lockerAction(e.currentTarget, 'close', s));
+  root.querySelectorAll('[data-write]').forEach((b) => b.addEventListener('click', () => openEditor(s, Number(b.dataset.write))));
+  root.querySelectorAll('[data-send]').forEach((b) => b.addEventListener('click', () => {
+    const x = s.sessions.find((y) => y.id === Number(b.dataset.send));
+    saveReflection(b, 'send_to_writy', { session_id: x.id, title: x.reflection.title, body: x.reflection.body });
+  }));
+  root.querySelectorAll('[data-check]').forEach((b) => b.addEventListener('click', () => checkWrity(Number(b.dataset.check), b)));
+
+  const form = $('#refl-form');
+  if (!form) return;
+  renderErrors($('#refl-errors'), state.editor.errors);
+  const sync = () => {
+    state.editor.title = $('#refl-title').value;
+    state.editor.body = $('#refl-body').value;
+    $('#refl-counts').textContent = counts(state.editor.body);
+    if (state.editor.errors.length) { state.editor.errors = []; renderErrors($('#refl-errors'), []); }
+  };
+  $('#refl-title').addEventListener('input', sync);
+  $('#refl-body').addEventListener('input', sync);
+  $('#refl-skip').addEventListener('click', () => { state.editor = null; render(); toast('No problem – you can write it later from "Surf sessions".'); });
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    sync();
+    const action = e.submitter?.value || 'save';
+    const errors = [];
+    if (!state.editor.title.trim()) errors.push('Give your reflection a title.');
+    if (!state.editor.body.trim()) errors.push('Write something about your session.');
+    if (errors.length) { state.editor.errors = errors; return renderErrors($('#refl-errors'), errors); }
+    saveReflection(e.submitter, action, { session_id: state.editor.sessionId, title: state.editor.title, body: state.editor.body });
+  });
+}
+
+async function lockerAction(btn, action, s) {
+  await withBusy(btn, async () => {
+    try {
+      const res = await api.lockerSession(action, s.id);
+      toast(res.message);
+      await load();
+      // right after closing: ask "How was your session?" (only if it has no reflection yet)
+      if (action === 'close' && res.changed) {
+        const sub = state.subs.find((x) => x.id === s.id);
+        const x = sub?.sessions.find((y) => y.id === res.session.id);
+        if (x && !x.reflection) openEditor(sub, x.id);
+      }
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : 'Unexpected error.', 'error');
+      await load();
+    }
+  });
+}
+
+async function saveReflection(btn, action, payload) {
+  // both buttons stay disabled while saving, so a double click cannot send twice
+  const others = [...root.querySelectorAll('#refl-form button')].filter((b) => b !== btn);
+  others.forEach((b) => { b.disabled = true; });
+  await withBusy(btn, async () => {
+    try {
+      const res = await api.reflection(action, payload);
+      if (res.redirect_url) {
+        toast(res.message);
+        location.href = res.redirect_url; // to Writy's import page; Writy sends the user back to account.html
+        return;
+      }
+      state.editor = null;
+      toast(res.continue_url ? 'This reflection is already in Writy – continue writing it there.' : res.message);
+      await load();
+    } catch (err) {
+      const msgs = err instanceof ApiError ? err.messages : ['Unexpected error.'];
+      if (err instanceof ApiError && err.status === 503) {
+        // Writy is asleep: the reflection IS saved in WaveSpace – keep the editor open with a friendly note
+        if (state.editor) { state.editor.errors = []; state.editor.note = err.message; }
+        await load();
+        if (!state.editor) toast(err.message, 'error');
+      } else if (state.editor) {
+        state.editor.errors = msgs;
+        renderErrors($('#refl-errors'), msgs);
+        $('#refl-errors')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      } else {
+        toast(msgs[0], 'error');
+      }
+    } finally {
+      others.forEach((b) => { b.disabled = false; });
+    }
+  });
+}
+
+async function checkWrity(reflectionId, btn = null) {
+  const run = async () => {
+    try {
+      const res = await api.reflection('check_writy', { reflection_id: reflectionId });
+      toast(res.status === 'imported'
+        ? 'Your reflection is in Writy. Use "Continue writing in Writy →" to keep going.'
+        : 'Writy has not confirmed the import yet. You can try "Save to Writy" again.', res.status === 'imported' ? 'success' : 'error');
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : 'Unexpected error.', 'error');
+    }
+    await load();
+  };
+  return btn ? withBusy(btn, run) : run();
+}
+
 function render() {
   const s = current();
   if (!s) return empty();
@@ -58,6 +269,7 @@ function render() {
         <p class="mt-4">${esc(s.location)}, ${esc(s.region)} — Locker #${esc(s.locker)}</p>
         <p class="mt-1">${esc(SIZE_INFO[s.size]?.label || s.size)} · ${termLabel(s.term_months)}</p>
         <p class="mt-1 text-muted">${renewLine}</p>
+        ${sessionPanel(s)}
       </section>
       <section class="rounded-2xl p-6 text-white" style="background:var(--ocean)" aria-labelledby="code-h">
         <p id="code-h" class="text-[0.95rem]" style="color:#d6e8ef">Current access code</p>
@@ -68,6 +280,8 @@ function render() {
              <p class="mt-1 text-[0.95rem]" style="color:#d6e8ef">This locker is no longer active.</p>`}
       </section>
     </div>
+    ${editorHtml(s)}
+    ${sessionsHtml(s)}
 
     <section class="card mt-6 p-6" aria-labelledby="sub-h">
       <h2 id="sub-h" class="display text-xl">Subscription</h2>
@@ -110,6 +324,7 @@ function render() {
 
 function bind(s) {
   root.querySelectorAll('[data-sub]').forEach((b) => b.addEventListener('click', () => { state.currentId = Number(b.dataset.sub); render(); }));
+  bindSessions(s);
   $('#new-code')?.addEventListener('click', (e) => act(e.currentTarget, { action: 'new_code', subscription_id: s.id }));
   $('#renew')?.addEventListener('click', (e) => act(e.currentTarget, { action: 'renew', subscription_id: s.id }));
   // SPEC 3.4: cancelling is one click; access stays until the end of the paid period (and "Renew" undoes it)
@@ -159,6 +374,7 @@ async function load() {
     state.user = data.user;
     state.subs = data.subscriptions;
     state.payments = data.payments;
+    state.writyMock = !!data.writy_mock;
     render();
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) return loggedOut();
@@ -199,6 +415,14 @@ async function init() {
     loggedOut();
     openAuth({ message: 'Log in to see your locker and access code.' });
     return;
+  }
+  // back from Writy's import page: ask Writy (server-side) whether the import really happened
+  const q = new URLSearchParams(location.search);
+  const back = q.get('writy') === 'check' ? Number(q.get('reflection')) : 0;
+  history.replaceState(null, '', state.currentId ? `account.html?sub=${state.currentId}` : 'account.html');
+  if (back) {
+    await load();
+    return checkWrity(back);
   }
   load();
 }

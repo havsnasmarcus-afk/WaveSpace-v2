@@ -8,7 +8,9 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 ENV APACHE_DOCUMENT_ROOT=/var/www/app/public
-RUN sed -ri 's!/var/www/html!${APACHE_DOCUMENT_ROOT}!g' /etc/apache2/sites-available/*.conf /etc/apache2/apache2.conf
+RUN sed -ri 's!/var/www/html!${APACHE_DOCUMENT_ROOT}!g' /etc/apache2/sites-available/*.conf /etc/apache2/apache2.conf \
+ && a2enmod rewrite \
+ && printf '<Directory /var/www/app/public>\n  AllowOverride FileInfo\n</Directory>\n' > /etc/apache2/conf-enabled/wavespace.conf
 
 WORKDIR /var/www/app
 COPY config/ config/

@@ -108,3 +108,40 @@ function api_staff(): array
     }
     return $u;
 }
+
+// ---------------------------------------------------------------- public server-to-server API (api/v1)
+
+/** v1 error format: {"error": {"code": "...", "message": "..."}} */
+function v1_error(int $status, string $code, string $message): void
+{
+    json_out(['error' => ['code' => $code, 'message' => $message]], $status);
+}
+
+/** The value of a request header, also when Apache/a rewrite moved it (REDIRECT_HTTP_…). */
+function request_header(string $name): string
+{
+    $key = 'HTTP_' . strtoupper(str_replace('-', '_', $name));
+    foreach ([$key, 'REDIRECT_' . $key] as $k) {
+        if (!empty($_SERVER[$k])) {
+            return (string) $_SERVER[$k];
+        }
+    }
+    if (function_exists('getallheaders')) {
+        foreach (getallheaders() as $h => $v) {
+            if (strcasecmp($h, $name) === 0) {
+                return (string) $v;
+            }
+        }
+    }
+    return '';
+}
+
+/** Server-to-server authentication: Authorization: Bearer <WAVESPACE_API_KEY>, compared in constant time. */
+function api_key_auth(): void
+{
+    $expected = (string) getenv('WAVESPACE_API_KEY');
+    $sent = preg_match('/^Bearer\s+(\S+)$/i', request_header('Authorization'), $m) ? $m[1] : '';
+    if ($expected === '' || $sent === '' || !hash_equals($expected, $sent)) {
+        v1_error(401, 'unauthorized', 'Missing or invalid API key.');
+    }
+}

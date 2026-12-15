@@ -2,11 +2,13 @@
 import { api, ApiError } from './api.js';
 import { initNav } from './nav.js';
 import { SIZE_INFO } from './catalog.js';
-import { $, esc } from './ui.js';
+import { $, esc, fmtDate } from './ui.js';
 import { createBeachMap } from './beachmap.js';
 
 const POLL_MS = 15000;
 const state = { locations: [], selectedId: null, updated: null, error: null };
+// Writy stories about each beach (US7): loaded once per beach, kept while the 15 s availability poll re-renders
+const beachStories = new Map(); // beach id -> 'loading' | {stories, stale} | {error}
 
 let bm = null;        // shared interactive map (js/beachmap.js), same component the staff use
 let fitted = false;
@@ -57,9 +59,48 @@ function renderSide() {
         ? '<button class="btn btn-coral mt-5 w-full" disabled>Fully booked</button>'
         : `<a class="btn btn-coral mt-5 w-full" href="booking.html?location_id=${l.id}">Book a locker here</a>`}
     </div>
+    ${storiesCard(l)}
     <div class="space-y-2">${rows}</div>
     <p class="flex items-center gap-2 pt-1 text-xs text-muted"><span class="live-dot"></span>
       Live availability${state.updated ? ` · updated ${state.updated.toLocaleTimeString('en-GB')}` : ''}</p>`;
+}
+
+function storiesCard(l) {
+  const st = beachStories.get(l.id);
+  if (st === undefined) loadStories(l.id);
+  let body;
+  if (!st || st === 'loading') {
+    body = '<p class="mt-2 text-sm text-muted">Loading stories…</p>';
+  } else if (st.error) {
+    body = `<p class="mt-2 text-sm text-muted">${esc(st.error)}</p>`;
+  } else if (!st.stories.length) {
+    body = `<p class="mt-2 text-sm text-muted">No stories about ${esc(l.name)} yet. Surf here, close your locker and write the first one.</p>`;
+  } else {
+    body = `${st.stale ? '<p class="mt-1 text-xs text-muted">Writy is not answering right now – showing saved stories.</p>' : ''}
+      <ul class="mt-2 space-y-3">${st.stories.map((x) => `
+        <li><p class="font-semibold leading-snug">${x.url ? `<a class="link" href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a>` : esc(x.title)}</p>
+          <p class="text-xs text-muted">${esc(x.author)}${x.created_at ? ` · ${esc(fmtDate(x.created_at))}` : ''}</p>
+          <p class="mt-1 text-sm" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(x.excerpt)}</p></li>`).join('')}
+      </ul>`;
+  }
+  return `<section class="card p-6" aria-labelledby="bs-h" aria-live="polite">
+      <h3 id="bs-h" class="display text-lg">Stories from ${esc(l.name)}</h3>
+      <p class="text-xs text-muted">Written by surfers on Writy</p>
+      ${body}
+      <a class="link mt-3 inline-block text-sm font-bold" href="stories.html">All stories →</a>
+    </section>`;
+}
+
+async function loadStories(id) {
+  beachStories.set(id, 'loading');
+  try {
+    const r = await api.stories(3, id);
+    beachStories.set(id, { stories: r.stories, stale: !!r.stale });
+  } catch (err) {
+    beachStories.set(id, { error: err instanceof ApiError && err.status === 503 ? err.message : 'Stories are not available right now.' });
+    setTimeout(() => beachStories.delete(id), 30000); // try again on a later poll
+  }
+  if (state.selectedId === id) renderSide();
 }
 
 function select(id) {

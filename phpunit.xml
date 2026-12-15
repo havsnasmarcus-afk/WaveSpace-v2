@@ -21,6 +21,9 @@
             <file>tests/LockerTest.php</file>
             <file>tests/BookingFlowTest.php</file>
             <file>tests/StaffTest.php</file>
+            <file>tests/LockerSessionTest.php</file>
+            <file>tests/ReflectionTest.php</file>
+            <file>tests/ReflectionApiHttpTest.php</file>
         </testsuite>
     </testsuites>
     <php>

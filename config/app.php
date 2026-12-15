@@ -5,6 +5,8 @@ require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/../src/LockerService.php';
 require_once __DIR__ . '/../src/StaffService.php';
 require_once __DIR__ . '/../src/WrityClient.php';
+require_once __DIR__ . '/../src/LockerSessionService.php';
+require_once __DIR__ . '/../src/ReflectionService.php';
 
 /**
  * Session setup for a SHARED host such as gnomo.fe.up.pt/~user/:
@@ -13,7 +15,8 @@ require_once __DIR__ . '/../src/WrityClient.php';
  */
 function ws_start_session(): void
 {
-    if (session_status() !== PHP_SESSION_NONE) {
+    // Server-to-server endpoints (api/v1/*) and the Writy stand-in never use WaveSpace's login session
+    if (session_status() !== PHP_SESSION_NONE || defined('WS_NO_SESSION')) {
         return;
     }
     $save = (string) session_save_path();
@@ -69,4 +72,37 @@ function current_user(): ?array
     $st = db()->prepare('SELECT id, email, full_name, role FROM users WHERE id = :id AND active');
     $st->execute([':id' => $_SESSION['user_id']]);
     return $st->fetch() ?: null;
+}
+
+/** Public base URL of this WaveSpace site (WAVESPACE_URL, or derived from the request behind Render's proxy). */
+function ws_public_url(): string
+{
+    $env = rtrim((string) getenv('WAVESPACE_URL'), '/');
+    if ($env !== '') {
+        return $env;
+    }
+    $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
+    // Not X-Forwarded-Host: a client could set it and make us send our API key elsewhere. Render only routes
+    // requests whose Host is our own domain. Set WAVESPACE_URL on Render to remove any doubt.
+    $host = (string) ($_SERVER['HTTP_HOST'] ?? 'localhost');
+    return ($https ? 'https' : 'http') . '://' . preg_replace('/[^A-Za-z0-9.:\-\[\]]/', '', $host);
+}
+
+/** True while WRITY_API_URL is not set: the built-in stand-in under /mock-writy/ plays Writy. */
+function writy_is_mock(): bool
+{
+    return trim((string) getenv('WRITY_API_URL')) === '';
+}
+
+/** Key WaveSpace sends to Writy. In mock mode the stand-in accepts our own incoming key. */
+function writy_outgoing_key(): string
+{
+    return (string) (getenv('WRITY_API_KEY') ?: (writy_is_mock() ? getenv('WAVESPACE_API_KEY') : '')) ?: '';
+}
+
+function writy_client(): WrityClient
+{
+    $base = writy_is_mock() ? ws_public_url() . '/mock-writy' : (string) getenv('WRITY_API_URL');
+    return new WrityClient($base, writy_outgoing_key(), new DbStoryCache(db()));
 }

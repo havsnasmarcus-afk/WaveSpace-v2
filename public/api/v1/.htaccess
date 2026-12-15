@@ -1,0 +1,6 @@
+# Pretty URLs for the public API:  /api/v1/reflections/12  ->  reflections.php?id=12
+RewriteEngine On
+# Some Apache setups drop the Authorization header before PHP sees it; keep it
+RewriteCond %{HTTP:Authorization} .
+RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+RewriteRule ^reflections/([0-9]+)/?$ reflections.php?id=$1 [L,QSA]
