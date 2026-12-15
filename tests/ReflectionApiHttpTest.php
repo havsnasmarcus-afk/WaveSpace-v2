@@ -52,7 +52,7 @@ final class ReflectionApiHttpTest extends SessionTestCase
                                                  'content' => $json === null ? '' : json_encode($json),
                                                  'timeout' => 10, 'ignore_errors' => true]]);
         $body = file_get_contents($this->base . $path, false, $ctx);
-        $hdrs = function_exists('http_get_last_response_headers') ? http_get_last_response_headers() : (get_defined_vars()['http_response_header'] ?? []);
+        $hdrs = function_exists('http_get_last_response_headers') ? http_get_last_response_headers() : ($http_response_header ?? []);
         preg_match('#^HTTP/\S+ (\d{3})#', $hdrs[0], $m);
         return [(int) $m[1], json_decode((string) $body, true) ?? []];
     }

@@ -73,7 +73,9 @@ function call_wavespace(string $method, string $path, array $headers = [], ?arra
         'timeout' => WrityClient::TIMEOUT, 'ignore_errors' => true, 'follow_location' => 0,
     ]]);
     $body = @file_get_contents(ws_public_url() . $path, false, $ctx, 0, WrityClient::MAX_BYTES);
-    $hdrs = function_exists('http_get_last_response_headers') ? (http_get_last_response_headers() ?? []) : (get_defined_vars()['http_response_header'] ?? []);
+    // PHP 8.4+: http_get_last_response_headers(). PHP 8.3 (Render) only fills $http_response_header when the
+    // variable is written in the function itself – get_defined_vars() does NOT see it there.
+    $hdrs = function_exists('http_get_last_response_headers') ? (http_get_last_response_headers() ?? []) : ($http_response_header ?? []);
     $status = 0;
     foreach ($hdrs as $line) {
         if (preg_match('#^HTTP/\S+\s+(\d{3})#', $line, $m)) {
