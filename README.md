@@ -8,6 +8,8 @@ PHP 7.4+ (PDO pgsql) · PostgreSQL · Tailwind (CDN) + vanilla JS.
    `psql "<External Database URL>" -f schema.sql`
 2. Render → **New Web Service** → this GitHub repo → Language **Docker** → Instance type **Free**.
 3. Environment variable `DATABASE_URL` = the database's **Internal Database URL**. Deploy.
+4. Stories from Writy (optional): `WRITY_STORIES_URL` = full URL of Writy's stories endpoint, `WRITY_API_KEY` = shared key
+   (contract: `docs/WRITY_API.md`). Without them the Stories page says "coming soon".
 Every push to `main` redeploys automatically. Free services sleep after ~15 min idle (first request ~50 s).
 
 ## Deploy on gnomo.fe.up.pt (FEUP network / VPN only)

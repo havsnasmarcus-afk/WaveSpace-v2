@@ -92,6 +92,7 @@ export const api = {
     return data.locations.map(normalizeLocation);
   },
   mySubscriptions: () => request('my_subscriptions.php'),
+  stories: (limit = 12) => request(`stories.php?limit=${Number(limit)}`),
   book: (payload) => request('process_booking.php', { method: 'POST', body: payload }),
   manage: (payload) => request('manage_subscription.php', { method: 'POST', body: payload }),
   // Staff back office (403 for anyone who is not staff/admin)

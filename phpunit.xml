@@ -15,6 +15,7 @@
         <testsuite name="unit">
             <file>tests/PricingTest.php</file>
             <file>tests/ConfigTest.php</file>
+            <file>tests/WrityClientTest.php</file>
         </testsuite>
         <testsuite name="database">
             <file>tests/LockerTest.php</file>

@@ -7,6 +7,7 @@ const TABS = [
   ['index.html', 'Map'],
   ['booking.html', 'Book'],
   ['account.html', 'My locker'],
+  ['stories.html', 'Stories'],
 ];
 
 export async function initNav() {

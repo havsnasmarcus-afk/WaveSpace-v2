@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/../src/LockerService.php';
 require_once __DIR__ . '/../src/StaffService.php';
+require_once __DIR__ . '/../src/WrityClient.php';
 
 /**
  * Session setup for a SHARED host such as gnomo.fe.up.pt/~user/:

@@ -28,6 +28,8 @@ transaction that is rolled back, so the test database stays clean.
 | `tests/LockerTest.php` | DB | booking occupies a locker + 4-digit PIN; fully booked; revoke frees locker and removes PIN; cancel renewal keeps access; expired cancelled sub frees locker; other users cannot revoke (US1–US4) |
 | `tests/BookingFlowTest.php` | DB, critical flows | browse → book → PIN + paid payment + map count −1; cancel → period ends → locker released; auto-renew charges and extends; DB rejects two active subscriptions on one locker (US1–US4) |
 | `tests/StaffTest.php` | DB | NIF check digit; duplicate NIF; only admins grant admin; cannot deactivate yourself; create beach + add lockers; rented locker cannot be deleted (US6) |
+| `tests/ConfigTest.php` | unit, no DB | Render `DATABASE_URL` parsing: internal/external host, SSL, encoded passwords |
+| `tests/WrityClientTest.php` | unit, fake Writy | Writy integration (US7): contract fields, API key + limit sent, invalid stories skipped, HTML/`javascript:` links removed, 401 / 500 / non-JSON / timeout reported, fresh cache, stale cache when Writy is down |
 
 ### Latest run
 2026-11-22 · macOS · PHP 8.6.0 · PostgreSQL 16 · PHPUnit 9.6.39 · local `wavespace_test` seeded from `schema.sql`
@@ -100,8 +102,28 @@ Mark ✅ / ❌ and note the bug if it fails.
 | 21 | Staff | New beach → click map, fill form | New pin appears for customers | | |✅ 
 | 22 | Staff | Team → add staff with invalid NIF | Error; valid NIF saves | | |✅ 
 | 23 | All | Stop DB / wrong password in config (local only) | Friendly error, no PHP error page | | |✅ 
+| 24 | Stories | Click **Stories** in the header (desktop + phone) | Story cards with beach chip, author, date; "Read on Writy" opens Writy in a new tab | | |
+| 25 | Stories | Writy asleep / integration off | Friendly message or "saved stories" notice, no broken layout; Map/Book still work | | |
 
 Tested by: Marcus Walter Date:22/11-26 URL: https://gnomo.fe.up.pt/~up202608623/
+
+## 2b. Integration tests – WaveSpace ↔ Writy (Assignment 3)
+
+Risk-based: what can go wrong when WaveSpace depends on another system, and how each case is tested.
+`tests/mock_writy.php` implements the contract in `docs/WRITY_API.md` and can simulate failures (`?mode=down|slow|html|badkey`).
+
+| # | Risk | How it is tested | Expected | Result 2026-12-15 (WaveSpace → mock Writy, local) |
+|---|---|---|---|---|
+| I1 | Integration switched off | `stories.php` without `WRITY_STORIES_URL` | 503 `writy_unconfigured`, page says "coming soon" | ✅ |
+| I2 | Contract: normal answer | mock, correct key | 200, stories `source=live` | ✅ 3 stories |
+| I3 | Writy called too often | second request within 60 s | `source=cache`, Writy not called | ✅ |
+| I4 | Authentication between systems | wrong API key | 503 `writy_unavailable` ("refused our API key") | ✅ |
+| I5 | Writy unavailable | `?mode=down` (HTTP 503) | 503, friendly message | ✅ |
+| I6 | Contract broken (HTML instead of JSON) | `?mode=html` | 503 "unexpected format", nothing half-rendered | ✅ |
+| I7 | Writy down but stories seen before | old cache + `?mode=down` | 200, `stale=true`, notice on page | ✅ |
+| I8 | Writy slow (Render cold start) | `?mode=slow` (12 s) | gives up after 8 s, 503 | ✅ 8.0 s |
+| I9 | Regression: rest of WaveSpace | `composer test` (all suites) | all green | see latest run |
+| I10 | Against the REAL Writy API | live URL + key on Render | same as I2–I7 | ⏳ when Writy's endpoint is live |
 
 ## 3. UX/UI review with the LLM
 

@@ -28,12 +28,15 @@ WaveSpace-v2/
 │   └── api.php             # JSON helpers: json_out, json_error, api_user, api_staff, api_csrf
 ├── src/                    # ALL business logic, no HTTP code here
 │   ├── LockerService.php   # availability, booking, PIN, renewals, revoke, card validation
-│   └── StaffService.php    # KPIs, staff accounts, beaches/lockers inventory, NIF validation
+│   ├── StaffService.php    # KPIs, staff accounts, beaches/lockers inventory, NIF validation
+│   └── WrityClient.php     # Writy stories API client: timeout, validation, cache fallback (US7)
+├── docs/WRITY_API.md       # contract between Writy and WaveSpace (shared with the Writy team)
 ├── public/                 # the only folder served by Apache (→ public_html/)
 │   ├── index.html          # Map: beaches + free lockers
 │   ├── booking.html        # Book: size, term, simulated card payment
 │   ├── account.html        # My locker: PIN, renewal, billing, payments, support
 │   ├── staff.html          # Staff back office (staff/admin only)
+│   ├── stories.html        # Stories from Writy (via api/stories.php, never directly from the browser)
 │   ├── api/*.php           # thin endpoints: validate method/CSRF/auth → call src/ → JSON
 │   ├── js/*.js             # one module per page + shared api.js, ui.js, nav.js, auth.js
 │   └── css/app.css
@@ -70,6 +73,13 @@ by other applications in the next assignments. The layering rules below did not 
 - Never commit `config/db.local.php` or any password. Never print credentials.
 - `'debug' => false` in production. Remove `install.php`, `migrate.php`, `check.php` from the server after use.
 - Passwords: `password_hash` / `password_verify` only. Sessions: httponly, SameSite=Lax cookie.
+
+## 6b. Integration rules (Writy and any other external system)
+- External APIs are called **only from PHP in `src/`**, never from the browser; keys live in environment variables.
+- Every call has a timeout; every answer is validated against the contract in `docs/` before use.
+- External data is untrusted: strip HTML, allow only http(s) links, escape on output.
+- A failing partner must never break WaveSpace's own features: degrade to cached data or a friendly message.
+- Contract changes: update `docs/WRITY_API.md`, the tests and `tests/mock_writy.php` together.
 
 ## 7. Workflow for the agent
 1. Restate which `SPEC.md` story/criterion the change serves. If none, ask before building it (stay in MVP scope).

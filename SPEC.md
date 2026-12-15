@@ -65,6 +65,15 @@ password reset, multiple languages, reviews.
 - Create/edit staff with a valid Portuguese NIF (check digit), unique e-mail and NIF. [A `StaffTest::testNifValidation`, `testCreateStaffAndRejectDuplicateNif`]
 - Only admins can grant the admin role; nobody can deactivate or demote themselves; inactive accounts cannot log in. [A `StaffTest::testOnlyAdminCanGrantAdmin`, `testCannotDeactivateYourself`]
 
+### US7 – Stories from Writy (Assignment 3 – integration)
+*As a surfer, I want to read stories from the Writy writing community inside WaveSpace so that I get to know the
+beaches and the people who surf them.*
+- A **Stories** tab in the header, for everyone (no login). [M]
+- Stories come from Writy's REST API, called by WaveSpace's server with an API key; the browser never calls Writy. Contract: `docs/WRITY_API.md`. [A `WrityClientTest::testSendsApiKeyAndLimit`, `testValidStoryFollowsTheContract`]
+- Each story shows title, author, date, a short excerpt, the WaveSpace beach it is about (if tagged) and a "Read on Writy" link. [M]
+- Bad data from Writy is cleaned or skipped: no HTML, no `javascript:` links, stories without id/title hidden. [A `testStoriesWithoutIdOrTitleAreSkipped`, `testHtmlIsStrippedAndLongTextShortened`, `testDangerousLinksAndBadFieldsAreDropped`]
+- If Writy is down, slow (> 8 s), refuses the key or breaks the format, WaveSpace shows the last saved stories with a notice, or a friendly message – the rest of WaveSpace keeps working. [A `testWhenWrityIsDownTheLastStoriesAreShownAsStale`, `testTimeoutWithoutCacheIsReported`, `testWrongApiKeyIsReported`, `testNonJsonAnswerBreaksTheContract`] [M]
+
 ## 4. Data model (see `schema.sql`)
 | Table | Primary key | Foreign keys | Purpose |
 |---|---|---|---|
