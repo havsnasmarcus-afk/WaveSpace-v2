@@ -69,7 +69,8 @@ Rules
 ## 4. Security
 
 - Separate keys per direction, only in Render environment variables: `WAVESPACE_API_KEY` (incoming), `WRITY_API_KEY`
-  (outgoing), plus `WRITY_API_URL` and `WAVESPACE_URL`. The first key was published in the old brief and has been **rotated**.
+  (outgoing), plus `WRITY_API_URL` and `WAVESPACE_URL`. The incoming key was published in the first brief (public repo history); WaveSpace accepted that risk for this
+  school project. Rotating it = changing `WAVESPACE_API_KEY` on Render and telling Writy, no code change.
 - Incoming key compared with `hash_equals`, checked **before** anything else, so a wrong key never uses up a token.
 - Tokens: `random_bytes(32)`, stored as SHA-256, 30 min, single use (check-and-use in one `UPDATE`); a new transfer cancels older ones.
   They travel in a header (`X-Transfer-Token`), never in our logs. Writy moves the token from its URL into its session. JSON responses send `Referrer-Policy: no-referrer`.

@@ -31,7 +31,8 @@ connected to the real Writy. It follows this document exactly and can be used as
   - `WAVESPACE_API_KEY`: what Writy sends **to WaveSpace**.
   - `WRITY_API_KEY`: what WaveSpace sends **to Writy**.
 - Keys live **only** in environment variables (Render → Environment). They never go in this document, a repository,
-  an AI prompt or the report. The key in the first brief was rotated; the new keys are exchanged privately.
+  an AI prompt or the report. Exchange keys privately. (WaveSpace decided to keep the key from the first brief for this
+  school project – a known, accepted risk; it can be rotated at any time by changing one environment variable.)
 - HTTPS only. Bounded requests: 10 s timeout, answers ≤ 1 MB. Never follow redirects with a key attached. Validate every answer before using it.
 
 ---
