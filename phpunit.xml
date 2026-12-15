@@ -23,6 +23,7 @@
             <file>tests/StaffTest.php</file>
             <file>tests/LockerSessionTest.php</file>
             <file>tests/ReflectionTest.php</file>
+            <file>tests/ReflectionUpdateTest.php</file>
             <file>tests/ReflectionApiHttpTest.php</file>
         </testsuite>
     </testsuites>

@@ -74,6 +74,14 @@ final class ReflectionTest extends SessionTestCase
         }
     }
 
+    public function testTokenIsValidForThirtyMinutes(): void
+    {
+        $t = ReflectionService::createTransfer($this->pdo, $this->owner, $this->reflection());
+        $st = $this->pdo->prepare('SELECT EXTRACT(EPOCH FROM expires_at - created_at)::int FROM writy_transfers WHERE id = :id');
+        $st->execute([':id' => $t['transfer_id']]);
+        $this->assertSame(30 * 60, (int) $st->fetchColumn());
+    }
+
     public function testTokenIsStoredOnlyAsAHash(): void
     {
         $t = ReflectionService::createTransfer($this->pdo, $this->owner, $this->reflection());

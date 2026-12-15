@@ -1,147 +1,160 @@
-# WaveSpace ↔ Writy – integration brief for the Writy team
+# WaveSpace ↔ Writy – integration contract v1.1
 
-This file explains what Writy needs to build so that WaveSpace and Writy can work together. It is written so
-that a developer, or an AI coding assistant, can implement Writy's side from it directly.
-WaveSpace's full internal contract is in `docs/integration.md` in the WaveSpace repo.
+**Status:** v1.1. It includes every refinement from Writy's "proposed contract refinements" (15 Dec 2026), and
+WaveSpace has implemented its side. This document replaces the first brief, which is now outdated.
+It is written so that a developer, or an AI coding assistant, can implement Writy's side from it directly.
 
-- **WaveSpace** is a surf-locker rental app: https://wavespace-v2.onrender.com (PHP + PostgreSQL on Render).
-- **Writy** is a writing community: https://writingdemo.onrender.com (PHP + Apache on Render).
+- **WaveSpace** is a surf-locker rental app: https://wavespace-v2.onrender.com
+- **Writy** is a writing community: https://writingdemo.onrender.com
 
-## What the user experiences
+A complete stand-in for Writy's side runs at `https://wavespace-v2.onrender.com/mock-writy/` while WaveSpace is not yet
+connected to the real Writy. It follows this document exactly and can be used as a reference implementation.
 
-1. A surfer closes their locker in WaveSpace and writes "How was your session?" (a title and some text).
-2. They click **Save to Writy**. WaveSpace saves the text and sends the browser to **Writy's import page**.
-3. On Writy (the user is logged in), they confirm. Writy's **server** fetches the text from WaveSpace's API and saves it
-   as a **private story** in the user's account. Then Writy sends the browser back to WaveSpace.
-4. WaveSpace's server asks Writy whether the import worked. If it did, WaveSpace shows
-   **"Continue writing in Writy →"**, which links to the story on Writy.
-5. If the writer later makes the story **public**, WaveSpace shows it on the page of the beach where they surfed.
+## 0. Decisions (answers to Writy's open questions)
 
-Edits made in Writy are **not** synced back to WaveSpace. That is intended.
-
-## The keys
-
-| Direction | Header sent | Key |
+| # | Question | Decision |
 |---|---|---|
-| Writy → WaveSpace | `Authorization: Bearer <key>` | `ws_48b12ebc326a317682cd7b2e9e234c52dbbf0ac9e305eba8` |
-| WaveSpace → Writy | `Authorization: Bearer <key>` | **chosen by Writy – please send it to us** |
+| 1 | Token consumption, lost responses | A token works **once** and is never retried. If something fails after the fetch, the user clicks "Save to Writy" again and WaveSpace issues a **fresh transfer** for the same reflection. Writy maps the new `transfer_id` to the existing story (§A1 step 5). |
+| 2 | One reflection, several Writy accounts? | **No.** The first Writy account that imports a reflection owns it. Another account gets "already imported into another Writy account", and no link to that story. |
+| 3 | Token lifetime | **30 minutes**, enough for registering on Writy and a Render cold start. |
+| 4 | A2 authorization | The key identifies WaveSpace. Writy answers only about `transfer_id`s it received in a successful import. |
+| 5 | Navigation after import | Writy offers **both** choices: "Continue writing in Writy" and "Back to WaveSpace". WaveSpace also re-checks the import status when the user next opens "My locker". |
+| 6 | Previews, guests | WaveSpace previews are **public** (also for people who are not logged in). Writy asks the author for consent and says so. |
+| 7 | Which stories are previewed | Only stories that **came from WaveSpace**, are **published** in Writy **and** that the author explicitly **shared on WaveSpace**. Ordinary Writy stories are excluded. |
+| 8 | Cache | WaveSpace keeps previews 60 s. If Writy is down it shows saved previews for at most **1 hour**, then a "waking up" message. A withdrawn preview disappears within 60 s. |
+| 9 | "Update in WaveSpace" | Included, but Writy can only **propose**. The WaveSpace owner confirms it in WaveSpace. Version check, idempotent, no automatic sync (§C). |
+| 10 | Cold starts | Every call has a 10 s timeout and no automatic retry loops. Show a friendly "waking up" message and a manual retry. Nothing is lost on either side. |
 
-Store keys in environment variables (Render → Environment), for example `WAVESPACE_API_KEY` on Writy's side. Do not put them in code.
-All API calls run **server-to-server** (PHP `curl` / `file_get_contents`), never from browser JavaScript.
+## 1. Credentials
+
+- **Separate keys for each direction**, each a long random string, sent as `Authorization: Bearer <key>`:
+  - `WAVESPACE_API_KEY`: what Writy sends **to WaveSpace**.
+  - `WRITY_API_KEY`: what WaveSpace sends **to Writy**.
+- Keys live **only** in environment variables (Render → Environment). They never go in this document, a repository,
+  an AI prompt or the report. The key in the first brief was rotated; the new keys are exchanged privately.
+- HTTPS only. Bounded requests: 10 s timeout, answers ≤ 1 MB. Never follow redirects with a key attached. Validate every answer before using it.
 
 ---
 
-## Part A – What Writy must build
+## A. "Save to Writy" (import)
 
-### A1. Import page: `GET {WRITY_URL}/?page=import`
+### Flow
+1. A surfer closes their locker in WaveSpace and writes "How was your session?". WaveSpace **saves it first**.
+2. "Save to Writy": WaveSpace creates a transfer (random token, 30 min, single use, stored only as a hash) and sends the
+   browser to Writy's import page.
+3. Writy: login/registration if needed → confirm → Writy's **server** fetches the reflection → private story.
+4. Writy offers "Continue writing in Writy" or "Back to WaveSpace" (`return_url`).
+5. WaveSpace's server asks `GET /api/v1/imports/{transfer_id}`. Once the answer is `imported`, WaveSpace only shows
+   "Continue writing in Writy →". It never offers to send a second copy.
 
-WaveSpace redirects the browser here with these query parameters:
+### A1. Writy's import page: `GET https://writingdemo.onrender.com/?page=import`
 
-| Parameter | Example | Meaning |
-|---|---|---|
-| `source` | `wavespace` | always `wavespace` |
-| `transfer_id` | `15` | WaveSpace's id for this transfer (integer) |
-| `reflection_id` | `21` | the id of the text to import (integer) |
-| `token` | 64 hex characters | one-time token: valid **10 minutes**, works **once** |
-| `return_url` | `https://wavespace-v2.onrender.com/account.html?sub=7&writy=check&reflection=21` | where to send the user afterwards |
-
-The page/route name is only a suggestion. If Writy uses a different URL, tell us and we will change one line.
-
-The page should behave like this:
-1. If the user is not logged in, ask them to log in or register first, then come back to this page with the same parameters.
-2. Show a confirmation: "Save your surf reflection from WaveSpace as a private story?" with **Import** and **Cancel** buttons.
-   Keep the parameters in hidden form fields. Use your normal CSRF protection on the POST.
-3. **On POST (Import):**
-   1. **Dedupe first:** if this user already has a story with this `wavespace_reflection_id`, do **not** call WaveSpace again.
-      Just redirect to `return_url`. (WaveSpace will then show "Continue writing in Writy".)
-   2. Otherwise call WaveSpace's API (Part B below) with the key and the `token`.
-   3. On **200**, create the story. Title = `title`, text = `body`, visibility = **private**, owner = the logged-in user.
-      Also store `wavespace_reflection_id` = `id`, `wavespace_transfer_id` = `transfer_id`, and `beach_id` = `beach.id`
-      (it may be `null`). You may also show `beach.name`, for example as a tag.
-   4. Redirect (303) to `return_url`.
-   5. On an error from WaveSpace, show a friendly message and a link back to `return_url`:
-      - 409 `token_used`: the link was already used. If the story exists, just go back. Otherwise say "This link was already used".
-      - 410 `token_expired`: "This link has expired. Click 'Save to Writy' again in WaveSpace."
-      - 401 / 403 / 404, a timeout, or anything else: "Could not import from WaveSpace right now."
-4. **Cancel** redirects to `return_url`.
-5. **Security:** only redirect to `return_url` if it starts with `https://wavespace-v2.onrender.com/`.
-   Otherwise redirect to Writy's home page. This prevents an open redirect.
-
-Suggested database columns on Writy's stories table:
-```sql
-ALTER TABLE stories ADD COLUMN wavespace_reflection_id INTEGER UNIQUE;   -- dedupe: one story per reflection
-ALTER TABLE stories ADD COLUMN wavespace_transfer_id   INTEGER;
-ALTER TABLE stories ADD COLUMN beach_id                INTEGER;          -- WaveSpace beach id, may be NULL
-```
-
-### A2. `GET {WRITY_URL}/api/v1/imports/{transfer_id}` – did the import work?
-
-WaveSpace's server calls this after the user returns. It sends `Authorization: Bearer <Writy's key>`.
-
-**200**
-```json
-{
-  "transfer_id": 15,
-  "status": "imported",
-  "story_id": 42,
-  "continue_url": "https://writingdemo.onrender.com/?page=story&id=42"
-}
-```
-- `status` is one of `pending`, `imported` or `failed`.
-- `continue_url` is the page where the user keeps writing (your story or editor page). It **must be on Writy's own domain**,
-  because WaveSpace ignores links to other sites.
-- **404** = no story for this transfer (not imported yet), with body `{"error":{"code":"not_found","message":"..."}}`.
-- **401** = missing or wrong key.
-- Look up the story by `wavespace_transfer_id`.
-
-### A3. `GET {WRITY_URL}/api/v1/stories?limit=12&beach_id=3` – public stories for WaveSpace
-
-WaveSpace shows these on its **Stories** page and in each beach's panel on the map. It sends `Authorization: Bearer <Writy's key>`.
+Query parameters:
 
 | Parameter | Meaning |
 |---|---|
-| `limit` | 1–30, default 12 |
-| `beach_id` | optional: only stories about this WaveSpace beach |
+| `source` | always `wavespace` |
+| `transfer_id` | WaveSpace's transfer id (integer) |
+| `reflection_id` | WaveSpace's reflection id (integer) |
+| `token` | 64 hex characters, valid 30 minutes, works once |
+| `return_url` | WaveSpace page to send the user back to |
 
-**200**
-```json
-{
-  "data": [
-    {
-      "id": 42,
-      "title": "Dawn patrol at Carcavelos",
-      "excerpt": "Glassy waist-high waves and the city still asleep…",
-      "author": { "name": "Rita S." },
-      "created_at": "2026-12-12T08:00:00Z",
-      "updated_at": "2026-12-12T09:30:00Z",
-      "url": "https://writingdemo.onrender.com/?page=story&id=42",
-      "beach_id": 3
-    }
-  ]
-}
+What Writy does:
+1. **Remove the token from the URL at once.** Store `{transfer_id, reflection_id, token, return_url, time}` as an
+   *import intent* in the **server-side session**, then redirect (303) to `/?page=import` without parameters.
+   Send `Referrer-Policy: no-referrer` and never log the token.
+2. If the user is not logged in, keep the intent through login or registration. The intent is bound to the session
+   (and so to the account that logs in). Drop it after 30 minutes.
+3. Show a confirmation ("Save your surf reflection from WaveSpace as a private story?") with **Import** and **Cancel** buttons,
+   CSRF-protected. Cancel discards the intent and returns to `return_url`.
+4. On Import, Writy's **server** calls B1 with the token (as a header). **Validate** the answer: `id` = `reflection_id`,
+   `transfer_id` = `transfer_id`, and `title` and `body` are strings.
+5. In **one database transaction**, save:
+   - the **private** story (title = `title`, text = `body`, owner = the logged-in account; no writing credits for imported text);
+   - provenance: `wavespace_reflection_id`, `wavespace_version` = `version`, `beach_id` = `beach.id` (may be null),
+     the original `created_at` (kept separate from the import time);
+   - the transfer mapping (`transfer_id` → story).
+
+   **Dedupe:** if a story for this `wavespace_reflection_id` already exists,
+   - for **this** account: do not create a second story; only add the new `transfer_id` mapping;
+   - for **another** account: refuse ("already imported into another Writy account"), and never link to or reveal that story.
+6. Delete the intent. Show the two choices: "Continue writing in Writy" / "Back to WaveSpace".
+7. Errors from B1, shown with a friendly message and a link back to `return_url`:
+   - `409 token_used` while this account already has the story (an earlier answer was lost): treat it as success.
+   - `410 token_expired`: "This link has expired. Click 'Save to Writy' again in WaveSpace."
+   - Timeout: "WaveSpace is waking up – try again in a moment", with a **Try again** button. The intent is kept while still valid.
+   - Anything else: "Could not import from WaveSpace right now."
+8. **Fixed return destination:** only follow `return_url` if it starts with `https://wavespace-v2.onrender.com/`.
+   Otherwise go to `https://wavespace-v2.onrender.com/account.html`.
+
+Suggested storage (Writy's own design decides; it can live in separate partner tables):
+```sql
+-- story provenance (one story per WaveSpace reflection)
+wavespace_reflection_id INTEGER UNIQUE, wavespace_version INTEGER, beach_id INTEGER NULL, original_created_at TIMESTAMPTZ
+-- every transfer that led to that story
+wavespace_transfers(transfer_id INTEGER PRIMARY KEY, story_id INTEGER REFERENCES stories ON DELETE CASCADE)
+-- consent (§A3): published is Writy's own flag; sharing is separate
+share_on_wavespace BOOLEAN NOT NULL DEFAULT FALSE
 ```
-- **Only public stories.** Never include private stories, e-mails or passwords.
-- Newest first. Plain text only (WaveSpace strips HTML anyway). `excerpt` should be about 280 characters at most.
-  If you only have `body`, send that instead and WaveSpace will shorten it.
-- Times are ISO 8601. `beach_id` may be `null` for stories that are not about a WaveSpace beach.
-- WaveSpace caches the answer for 60 seconds, so this endpoint is not called often.
 
-All three endpoints: answer JSON with `Content-Type: application/json`. Errors use `{"error":{"code":"...","message":"..."}}`.
+### A2. `GET {WRITY}/api/v1/imports/{transfer_id}` (Writy implements, WaveSpace calls)
+
+`Authorization: Bearer <WRITY_API_KEY>`
+
+```json
+{ "transfer_id": 15, "status": "imported", "story_id": 42,
+  "continue_url": "https://writingdemo.onrender.com/?page=story&id=42" }
+```
+- `status`:
+  - `imported`: the story exists. Any `transfer_id` mapped to the story answers `imported`.
+  - `pending`: Writy knows the transfer but has not finished.
+  - `failed`: the import failed for good. WaveSpace lets the user try again.
+- **404** `not_found`: Writy has no import for this transfer (not imported yet). WaveSpace treats it as "not yet".
+- **401** `unauthorized`: missing or wrong key.
+- `continue_url` must be on Writy's own domain and lead to the authenticated, owner-only editor or reader. Return nothing else.
+
+### A3. `GET {WRITY}/api/v1/stories?limit=12&beach_id=3` (Writy implements, WaveSpace calls)
+
+`Authorization: Bearer <WRITY_API_KEY>`. `limit` is 1–30 (default 12). `beach_id` is optional.
+
+**Eligible stories only:**
+- origin = WaveSpace, **and**
+- currently published in Writy, **and**
+- shared on WaveSpace by the author (consent), **and**
+- not deleted.
+
+Publishing in Writy alone is **not** consent. Ordinary Writy stories are never returned.
+
+Consent text (suggested): *"Show a preview (title, first lines, my name) on WaveSpace's map and Stories page. Visible to
+everyone, also people who are not logged in. I can withdraw it any time."* Making a story private or deleting it also withdraws the preview.
+
+```json
+{ "data": [ {
+    "id": 42,
+    "title": "Dawn patrol at Carcavelos",
+    "excerpt": "Glassy waist-high waves and the city still asleep…",
+    "author": { "name": "Rita S." },
+    "created_at": "2026-12-12T08:00:00Z",
+    "updated_at": "2026-12-12T09:30:00Z",
+    "url": "https://writingdemo.onrender.com/?page=story&id=42",
+    "beach_id": 3 } ] }
+```
+- `excerpt`: plain text, **at most 280 characters**. **Never the full body**, e-mails or private stories.
+- `author.name`: the display name the author agreed to show.
+- `url` opens Writy's (authenticated) community reader.
+- Newest first.
+- WaveSpace caches 60 s and shows saved previews for at most 1 h when Writy is down.
 
 ---
 
-## Part B – WaveSpace's API that Writy calls
+## B. WaveSpace API (WaveSpace implements, Writy calls)
 
-### `GET https://wavespace-v2.onrender.com/api/v1/reflections/{reflection_id}`
+`Authorization: Bearer <WAVESPACE_API_KEY>`. Errors always look like `{"error": {"code": "...", "message": "...", …}}`.
 
-Headers:
-```
-Authorization: Bearer ws_48b12ebc326a317682cd7b2e9e234c52dbbf0ac9e305eba8
-X-Transfer-Token: <token from the import URL>
-Accept: application/json
-```
+### B1. `GET https://wavespace-v2.onrender.com/api/v1/reflections/{reflection_id}`
 
-**200**
+Header `X-Transfer-Token: <token>`.
+
 ```json
 {
   "id": 21,
@@ -149,68 +162,104 @@ Accept: application/json
   "title": "Glassy dawn at the point",
   "body": "Offshore wind and three clean rides before the crowd showed up.",
   "created_at": "2026-12-15T11:19:52Z",
+  "updated_at": "2026-12-15T11:19:52Z",
+  "version": 1,
   "beach": { "id": 3, "name": "Carcavelos" },
   "session": { "opened_at": "2026-12-15T09:02:11Z", "closed_at": "2026-12-15T11:19:40Z" },
   "source": "wavespace"
 }
 ```
-- `beach` may be `null`. Ignore fields you don't know, because new fields may be added in v1.
-- No personal data is ever included (no e-mail, name, payment info).
-- After a successful 200 the token is **used up**. Calling again gives 409.
-
-**Errors**: the body is always `{"error":{"code":"...","message":"..."}}`
+- No personal data: no e-mail, name, PIN or payment data.
+- `beach` may be null. Ignore unknown fields.
+- The token is checked and used up in **one atomic step**, so two parallel calls can never both succeed.
 
 | HTTP | `code` | Meaning |
 |---|---|---|
-| 401 | `unauthorized` | API key missing or wrong |
-| 403 | `token_mismatch` | token missing, or not for this reflection |
+| 401 | `unauthorized` | key missing or wrong (checked first; the token is not used up) |
+| 403 | `token_mismatch` | token missing, unknown, or for another reflection |
 | 404 | `not_found` | no such reflection |
-| 409 | `token_used` | token already used |
-| 410 | `token_expired` | older than 10 minutes, or replaced by a newer "Save to Writy" |
-
-Example in PHP (Writy's side):
-```php
-$ctx = stream_context_create(['http' => [
-    'method'        => 'GET',
-    'header'        => "Authorization: Bearer " . getenv('WAVESPACE_API_KEY') . "\r\n"
-                     . "X-Transfer-Token: " . $token . "\r\n"
-                     . "Accept: application/json\r\n",
-    'timeout'       => 10,
-    'ignore_errors' => true,   // so 4xx bodies can be read
-]]);
-$body = @file_get_contents('https://wavespace-v2.onrender.com/api/v1/reflections/' . (int) $reflectionId, false, $ctx);
-preg_match('#^HTTP/\S+ (\d{3})#', $http_response_header[0] ?? '', $m);
-$status = (int) ($m[1] ?? 0);          // 0 = timeout / no answer
-$data   = json_decode((string) $body, true);
-```
-
-**Render free tier:** both apps sleep after about 15 minutes idle, and the first request can take around 50 seconds.
-Use a timeout of about 10 s and show "WaveSpace is waking up, try again in a moment" when it fails. WaveSpace does the same for Writy.
+| 405 | `method_not_allowed` | not GET/PATCH |
+| 409 | `token_used` | already used |
+| 410 | `token_expired` | older than 30 min, or replaced by a newer "Save to Writy" |
 
 ---
 
-## Part C – Versioning and testing together
+## C. "Update in WaveSpace" (optional, explicit, owner-confirmed)
 
-- The version is in the path (`/api/v1/...`). In v1, fields may be **added** but never removed or renamed.
-  A breaking change means `/api/v2/...`, and both teams switch before v1 is removed.
-- WaveSpace has a stand-in for Writy that follows exactly this brief. It runs at
-  `https://wavespace-v2.onrender.com/mock-writy/` until Writy's endpoints are live, and can be used as a reference.
+After saving changes in Writy, the owner of a story that **came from WaveSpace** can choose **Update in WaveSpace**.
+This is separate from saving, publishing and sharing. There is no automatic sync and no change of visibility.
+**A key plus a reflection id can never change anything:** Writy only *proposes*, and the owner confirms in WaveSpace while logged in to WaveSpace.
 
-Joint test checklist (to run once both sides are deployed):
+### C1. `PATCH https://wavespace-v2.onrender.com/api/v1/reflections/{reflection_id}` (Writy's server)
+
+Headers: `Authorization: Bearer <WAVESPACE_API_KEY>`, `Idempotency-Key: <8–100 chars: letters, digits, _ . : ->`, `Content-Type: application/json`
+
+```json
+{ "transfer_id": 15, "title": "Edited title", "body": "Edited text…", "expected_version": 1,
+  "return_url": "https://writingdemo.onrender.com/?page=story&id=42" }
+```
+- `transfer_id`: a transfer through which this reflection was imported. This is the transfer-specific authorization.
+- `expected_version`: the WaveSpace `version` the edit is based on (from B1, or from the last applied update).
+- `return_url`: optional, must be on Writy's domain.
+- **Same Idempotency-Key + same body** returns the same proposal (200). Use the same key when you retry after a timeout.
+
+**202 Accepted** (first time) / **200** (retry):
+```json
+{ "update_id": 7, "reflection_id": 21, "status": "awaiting_confirmation", "base_version": 1, "applied_version": null,
+  "created_at": "…", "expires_at": "…(30 min)", "decided_at": null,
+  "confirm_url": "https://wavespace-v2.onrender.com/account.html?update=7" }
+```
+Then **redirect the user's browser to `confirm_url`**. WaveSpace shows the current and the proposed text side by side, with
+**Update in WaveSpace** / **Keep current version**. After the decision it links back to
+`return_url` + `&wavespace_update={update_id}`.
+
+| HTTP | `code` | Meaning |
+|---|---|---|
+| 401 | `unauthorized` | key |
+| 403 | `not_linked` | this reflection was not imported with that `transfer_id` |
+| 404 | `not_found` | no such reflection |
+| 409 | `version_conflict` | `expected_version` is old. The body includes `"current_version": n`. Nothing was overwritten. |
+| 422 | `invalid` / `idempotency_key_reused` | bad fields, or the key was already used for different content |
+
+### C2. `GET https://wavespace-v2.onrender.com/api/v1/reflection-updates/{update_id}` (Writy's server)
+
+Returns the same object as above. `status` is one of:
+- `awaiting_confirmation`
+- `applied`: the update was confirmed. `applied_version` is the new WaveSpace version; store it as `wavespace_version`.
+- `rejected`: the owner kept their version.
+- `conflict`: WaveSpace changed in between; nothing was overwritten.
+- `superseded`: a newer proposal replaced it.
+- `expired`: the owner did not decide within 30 minutes.
+
+Call it when the user comes back with `wavespace_update=…`, and report the **confirmed** result.
+If WaveSpace is unavailable, the writing stays safe in Writy; say so and offer a retry.
+
+---
+
+## D. Versioning
+
+The version is in the path (`/api/v1/…`). Within v1, fields may be **added**, never removed, renamed or given a new meaning.
+Clients ignore unknown fields. A breaking change means `/api/v2/…`, with v1 kept until both teams have switched.
+v1.1 only adds fields and endpoints to v1.0 (`version`, `updated_at`, C1, C2).
+
+## E. Joint tests (fictional data only)
 
 | # | Test | Expected |
 |---|---|---|
-| 1 | Full flow: close locker → write → Save to Writy → Import → back | private story in Writy; WaveSpace shows "Continue writing in Writy →" |
-| 2 | Press the browser's back button and import again | no second story (dedupe), user returns to WaveSpace |
-| 3 | Wait more than 10 minutes on the import page, then Import | friendly "link expired" message |
-| 4 | Writy calls WaveSpace with a wrong key | 401, nothing imported |
-| 5 | WaveSpace calls `/api/v1/imports/{id}` with a wrong key | 401 |
-| 6 | Make the imported story public in Writy | it appears on that beach in WaveSpace (map panel + Stories) |
-| 7 | One app asleep | the other shows a friendly "waking up" message and keeps working |
+| 1 | Full import: close locker → write → Save to Writy → (register) → Import | private story; WaveSpace shows "Continue writing in Writy →" |
+| 2 | Stay in Writy, open WaveSpace later | WaveSpace found out by itself: "In Writy" |
+| 3 | Cancel on Writy's import page | nothing imported; reflection still in WaveSpace |
+| 4 | Back button / import twice / two tabs | one story only |
+| 5 | Lost response: Writy fails after B1, user clicks Save to Writy again | one story; the new transfer maps to it |
+| 6 | Link older than 30 min | "expired", retry from WaveSpace works |
+| 7 | Wrong key in each direction | 401, nothing changed |
+| 8 | Reflection already imported by another Writy account | refused, that story not revealed |
+| 9 | Published but not shared / shared / withdrawn / made private / deleted | only "shared" shows on WaveSpace (within 60 s) |
+| 10 | Ordinary Writy story, even published | never on WaveSpace |
+| 11 | Update in WaveSpace → confirm / keep / old version / retry same key | applied / unchanged / 409 / same proposal |
+| 12 | One side asleep | friendly "waking up" message, nothing lost, retry works |
 
-## What we need back from Writy
-
-1. Writy's **base URL** (is it `https://writingdemo.onrender.com`?).
-2. The **API key** WaveSpace should send to Writy's endpoints.
-3. Confirmation of the import page URL and parameters (or the URL Writy prefers).
-4. A message when A1–A3 are live, so we can run the joint tests.
+## F. What we need from Writy
+1. Confirmation of v1.1 (or the changes you want).
+2. The API key WaveSpace should send (`WRITY_API_KEY`), exchanged privately.
+3. A message when A1–A3 (and C, if you build it) are live, so we can run section E together.

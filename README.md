@@ -8,9 +8,10 @@ PHP 7.4+ (PDO pgsql) · PostgreSQL · Tailwind (CDN) + vanilla JS.
    `psql "<External Database URL>" -f schema.sql`
 2. Render → **New Web Service** → this GitHub repo → Language **Docker** → Instance type **Free**.
 3. Environment variable `DATABASE_URL` = the database's **Internal Database URL**. Deploy.
-4. For the database tables added in Assignment 3, run once on an existing database (keeps all data):
-   `psql "<External Database URL>" -f migrations/002_sessions_reflections.sql`
-5. Writy integration (contract: `docs/integration.md`) – environment variables, never in git:
+4. For the database tables added in Assignment 3, run once on an existing database, in order (keeps all data):
+   `psql "<External Database URL>" -f migrations/002_sessions_reflections.sql` then `…/003_writy_contract_v1_1.sql`
+5. Writy integration (contract: `docs/WRITY_API.md`) – environment variables, never in git or docs
+   (use Render's **Generate** button for the keys, share Writy's key with the Writy team privately):
    | Variable | Meaning |
    |---|---|
    | `WAVESPACE_API_KEY` | key Writy must send to `GET /api/v1/reflections/{id}` (long random string) |

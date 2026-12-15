@@ -1,170 +1,130 @@
-# WaveSpace ↔ Writy integration (Assignment 3)
+# WaveSpace ↔ Writy integration – WaveSpace's side (Assignment 3)
 
-WaveSpace (surf-locker rental, https://wavespace-v2.onrender.com) and Writy (writing community,
-https://writingdemo.onrender.com) use each other's REST APIs. Both run on Render (PHP + PostgreSQL).
+The **contract shared with Writy** (endpoints, fields, errors, decisions) is [`WRITY_API.md`](WRITY_API.md), v1.1.
+This file describes how WaveSpace implements it, how failures are handled, and how it is tested.
 
-| Direction | What | Endpoint |
-|---|---|---|
-| Writy → WaveSpace | Writy imports a surfer's reflection | `GET /api/v1/reflections/{id}` (WaveSpace) |
-| WaveSpace → Writy | Did the import happen? Where to continue writing? | `GET /api/v1/imports/{transfer_id}` (Writy) |
-| WaveSpace → Writy | Public stories, optionally about one beach | `GET /api/v1/stories?limit=&beach_id=` (Writy) |
+| Direction | What | Endpoint | Code |
+|---|---|---|---|
+| Writy → WaveSpace | import a reflection | `GET /api/v1/reflections/{id}` | `public/api/v1/reflections.php` → `ReflectionService::fetchForWrity` |
+| Writy → WaveSpace | propose an update | `PATCH /api/v1/reflections/{id}` | same file → `ReflectionService::requestUpdate` |
+| Writy → WaveSpace | outcome of a proposal | `GET /api/v1/reflection-updates/{id}` | `public/api/v1/reflection_updates.php` → `updateStatus` |
+| WaveSpace → Writy | import status | `GET {WRITY}/api/v1/imports/{transfer_id}` | `WrityClient::importStatus` |
+| WaveSpace → Writy | shared previews, per beach | `GET {WRITY}/api/v1/stories?limit=&beach_id=` | `WrityClient::latest` |
 
-User stories: **US7** stories, **US8** open/close locker, **US9** reflection → Writy (`SPEC.md`).
+User stories in `SPEC.md`: **US7** stories, **US8** open/close locker, **US9** reflection → Writy, **US10** update from Writy.
 
----
-
-## 1. The user flow
+## 1. Flows
 
 ```text
- My locker (WaveSpace)                       WaveSpace server                       Writy
- ─────────────────────                       ────────────────                       ─────
- [Open locker]  ───────────────────────────▶ locker_sessions row (opened_at)
- [Close locker – I've finished surfing] ───▶ closed_at set
- "How was your session?"  title + text
- [Save]  ──────────────────────────────────▶ reflections row (only WaveSpace)
- [Save to Writy] ──────────────────────────▶ 1. save reflection (always first)
-                                             2. writy_transfers row: random token,
-                                                stored as SHA-256, valid 10 min, single use
- ◀──────────── redirect_url ───────────────  3. {WRITY}/?page=import&source=wavespace&transfer_id=…
-                                                   &reflection_id=…&token=…&return_url=…
- browser opens Writy's import page ─────────────────────────────────────────────────▶ user is logged in on Writy,
-                                                                                       confirms the import
-                                             ◀── 4. GET /api/v1/reflections/{id} ─── Writy's SERVER
-                                                    Authorization: Bearer <key>
-                                                    X-Transfer-Token: <token>
-                                             ──▶ 200 JSON, token burnt ─────────────▶ saves a PRIVATE story
- ◀──────────────────────────────────────────────── redirect to return_url ──────────
- account.html?sub=…&writy=check&reflection=…
- (page asks its own server) ───────────────▶ 5. GET {WRITY}/api/v1/imports/{transfer_id} ─▶
-                                             ◀── {status:"imported", continue_url} ──
- history shows "Continue writing in Writy →"   (no "Save to Writy" any more → no duplicates)
+ "Save to Writy" (US9)
+ My locker ──save──▶ reflections (version 1) ──▶ writy_transfers (token hash, 30 min, single use)
+          ◀─redirect_url─  {WRITY}/?page=import&…token…        Writy moves the token into its session, cleans the URL,
+                                                               user logs in / confirms
+                           ◀── GET /api/v1/reflections/{id} ── Writy's server (key + X-Transfer-Token)
+                           ── 200, token used (atomic) ──────▶ private story + provenance + transfer mapping (1 transaction)
+ user chooses: "Continue writing in Writy"  or  "Back to WaveSpace"
+ My locker (on return OR on any later visit) ── GET {WRITY}/api/v1/imports/{transfer_id} ──▶ imported → "Continue writing in Writy →"
+
+ "Update in WaveSpace" (US10)
+ Writy story ── PATCH /api/v1/reflections/{id} (key, Idempotency-Key, transfer_id, expected_version) ──▶ reflection_updates
+            ◀── 202 {update_id, confirm_url} ──   (nothing changed yet)
+ browser ──▶ account.html?update=… : owner (logged in) sees current vs proposed → Update / Keep current version
+            version still = expected? → applied (version+1)  : conflict (nothing overwritten)
+ browser ──▶ back to Writy (&wavespace_update=…) ── GET /api/v1/reflection-updates/{id} ──▶ confirmed result
 ```
 
 Rules
-- **One reflection per session.** Saving again updates it – until it is imported. After that WaveSpace refuses edits
-  and only offers *Continue writing in Writy →*. Edits made in Writy are **not** synced back.
-- The browser never talks to Writy's API and never sees an API key. Only the user's own redirect to Writy's page
-  carries the one-time token (10 minutes, single use, useless without WaveSpace's API key).
-- Writy shows imported reflections as private stories. If the writer publishes one, it comes back to WaveSpace
-  through the stories endpoint and appears on the beach it was written about (map panel + Stories page).
+- **One reflection per session.** Saving again updates it (version + 1) until it is imported. After that, WaveSpace edits are
+  refused. Text only comes back through an owner-confirmed update. There is never automatic sync.
+- Writy only receives title, text, times, version and beach. No e-mail, name, PIN or payment data.
+- A reflection is imported at most once and into one Writy account. A retry uses a fresh transfer that Writy maps to the same story.
+- Previews on WaveSpace: only stories from WaveSpace that the author published **and** shared. They are public on WaveSpace (also for guests).
 
-## 2. WaveSpace API – `GET /api/v1/reflections/{id}`
+## 2. Data
 
-Called **server-to-server** by Writy.
-
-| Header | Value |
+| Table | Purpose |
 |---|---|
-| `Authorization` | `Bearer <WAVESPACE_API_KEY>` (shared secret, set as env var on both sides) |
-| `X-Transfer-Token` | the `token` from the import URL (64 hex characters) |
+| `locker_sessions` | open/close times. Partial unique index: one open session per locker |
+| `reflections` | one per session (`session_id` unique), `version` for optimistic locking |
+| `writy_transfers` | SHA-256 of the token, `expires_at` (30 min), `used_at`, Writy status + continue link. Unique "imported" per reflection |
+| `reflection_updates` | proposals from Writy: text, `base_version`, `Idempotency-Key` (unique per reflection), status, 30 min |
+| `writy_story_cache` | last good previews per beach (60 s fresh, at most 1 h stale) |
+| `mock_writy_*` | the stand-in Writy only |
 
-**200 OK**
-```json
-{
-  "id": 21,
-  "transfer_id": 15,
-  "title": "Glassy dawn at the point",
-  "body": "Offshore wind and three clean rides before the crowd showed up.",
-  "created_at": "2026-12-15T11:19:52Z",
-  "beach": { "id": 3, "name": "Carcavelos" },
-  "session": { "opened_at": "2026-12-15T09:02:11Z", "closed_at": "2026-12-15T11:19:40Z" },
-  "source": "wavespace"
-}
-```
-- Times are ISO 8601 in UTC. `beach` may be `null`. Unknown fields must be ignored (additive changes allowed in v1).
-- **Never** returned: e-mail, name, password, PIN, card data, payments. (Tested: `ReflectionTest::testValidRequestReturnsTheReflectionWithoutPersonalData`.)
-- The token is marked **used** in the same SQL statement that checks it (`UPDATE … WHERE used_at IS NULL AND expires_at > NOW()`),
-  so two parallel requests can never both succeed.
-
-**Errors** – always `{"error": {"code": "...", "message": "..."}}`
-
-| Status | `code` | When |
-|---|---|---|
-| 401 | `unauthorized` | API key missing or wrong (checked first, with `hash_equals`; the token is not touched) |
-| 403 | `token_mismatch` | token missing, unknown, or belongs to another reflection / another user |
-| 404 | `not_found` | no reflection with this id |
-| 405 | `method_not_allowed` | anything but GET |
-| 409 | `token_used` | token already used (Writy should then just open the story it already created) |
-| 410 | `token_expired` | older than 10 minutes, or replaced by a newer "Save to Writy" |
-
-## 3. Writy API used by WaveSpace
-
-Every call: from PHP (`src/WrityClient.php`), header `Authorization: Bearer <WRITY_API_KEY>`, **10 s timeout**,
-no redirects followed, answer validated before use, all text stripped of HTML, only http(s) links kept.
-
-### `GET {WRITY_API_URL}/api/v1/imports/{transfer_id}`
-```json
-{ "transfer_id": 15, "status": "imported", "story_id": 42, "continue_url": "https://writingdemo.onrender.com/?page=story&id=42" }
-```
-- `status` ∈ `pending | imported | failed`; **404 = not imported (yet)**.
-- `continue_url` is only accepted if it points to Writy's own host; otherwise WaveSpace links to Writy's start page.
-- Writy keeps **one story per `reflection_id`** (dedupe), so retrying never creates a second story.
-
-### `GET {WRITY_API_URL}/api/v1/stories?limit=12&beach_id=3`
-```json
-{ "data": [ { "id": 42, "title": "…", "excerpt": "…", "author": { "name": "Rita S." },
-              "created_at": "2026-12-12T08:00:00Z", "url": "https://writingdemo.onrender.com/?page=story&id=42",
-              "beach_id": 3 } ] }
-```
-- Only **public** stories. `beach_id` = WaveSpace's beach id (it travelled to Writy inside the reflection).
-- WaveSpace caches the answer in the database (`writy_story_cache`, 60 s) and re-checks `beach_id` itself.
-
-## 4. Failure handling ("a failing partner never breaks WaveSpace")
+## 3. Failure handling ("a failing partner never breaks WaveSpace")
 
 | Situation | What the user sees | Data |
 |---|---|---|
-| Writy asleep / slow (> 10 s) on "Save to Writy" | "Writy is waking up, try again in a moment. Your reflection is saved in WaveSpace." (HTTP 503) | reflection saved before Writy is called |
-| Writy down, stories seen before | saved stories + notice | served from `writy_story_cache` |
-| Writy down, no stories cached | "Writy is waking up, try again in a moment." | – |
-| Writy answers with HTML / wrong JSON / refuses key | same friendly message, nothing half-rendered | – |
-| Import link older than 10 min | Writy shows "expired, start again in WaveSpace" (410) | reflection unchanged |
-| Booking, payment, PIN, open/close | always work – they never call Writy | – |
+| Writy asleep / slow (> 10 s) on "Save to Writy" | "Writy is waking up, try again in a moment. Your reflection is saved in WaveSpace." (503, after one timeout only) | saved before Writy is called |
+| User never comes back from Writy | next visit to My locker re-checks quietly and shows "In Writy" | – |
+| Writy's DB failed after fetching (lost response) | user clicks "Save to Writy" again → fresh transfer, same story | – |
+| Import link older than 30 min | Writy: "expired, click Save to Writy again" (410) | reflection unchanged |
+| Writy down, previews seen < 1 h ago | saved previews + notice | `writy_story_cache` |
+| Writy down longer / never seen | "Writy is waking up, try again in a moment." | – |
+| Writy sends junk / foreign links / HTML / > 1 MB | rejected, same friendly message | – |
+| Misconfigured `WRITY_API_URL` (not https) | same friendly message, logged, never a 500 | – |
+| WaveSpace asleep during "Update in WaveSpace" | Writy: "your writing is safe in Writy, try again" | nothing changed |
+| Booking, payment, PIN, open/close | always work. They never call Writy. | – |
 
-## 5. Security
+## 4. Security
 
-- Keys only in environment variables (Render → Environment), never in git:
-  `WAVESPACE_API_KEY` (incoming calls), `WRITY_API_KEY` (our calls to Writy), `WRITY_API_URL`, `WAVESPACE_URL`.
-- Transfer tokens: `random_bytes(32)`, stored only as SHA-256, 10 min, single use, a new one cancels older ones.
-- Owner checks in SQL (`WHERE user_id = :me`) for open/close, reflections and transfers; CSRF on every POST from the browser.
-- `return_url` / "Back to WaveSpace" only accepted on WaveSpace's own host (no open redirect); `WAVESPACE_URL` fixes our
-  public URL so a forged `Host` header cannot change it.
-- All external text escaped with `esc()` on output; links limited to http(s).
+- Separate keys per direction, only in Render environment variables: `WAVESPACE_API_KEY` (incoming), `WRITY_API_KEY`
+  (outgoing), plus `WRITY_API_URL` and `WAVESPACE_URL`. The first key was published in the old brief and has been **rotated**.
+- Incoming key compared with `hash_equals`, checked **before** anything else, so a wrong key never uses up a token.
+- Tokens: `random_bytes(32)`, stored as SHA-256, 30 min, single use (check-and-use in one `UPDATE`); a new transfer cancels older ones.
+  They travel in a header (`X-Transfer-Token`), never in our logs. Writy moves the token from its URL into its session. JSON responses send `Referrer-Policy: no-referrer`.
+- An update from Writy needs: the key, a `transfer_id` that really imported this reflection, the right version, **and** the
+  owner's confirmation while logged in to WaveSpace (CSRF-protected). Another account gets 403.
+- Outgoing calls: HTTPS only (http just for localhost tests), 10 s timeout, ≤ 1 MB, no redirects followed, every answer validated.
+- `return_url`s: ours only accepted by Writy on our host; Writy's only accepted by us on Writy's host (no open redirects).
+- All external text escaped with `esc()`, HTML stripped, links limited to http(s).
+
+## 5. The stand-in Writy (`public/mock-writy/`)
+
+While `WRITY_API_URL` is unset, `/mock-writy/` plays Writy, following `WRITY_API.md` v1.1 over real HTTP:
+- token moved into its own session and a clean URL
+- CSRF on its forms
+- import with dedupe and transfer mapping in one transaction
+- the "continue / back" choice after import
+- publish, plus a separate "share on WaveSpace" consent
+- "Update in WaveSpace"
+
+It switches itself off (404) as soon as `WRITY_API_URL` is set. One demo-only shortcut: it clears WaveSpace's preview cache when
+sharing changes, so the demo updates at once. With the real Writy, a change shows within 60 s.
 
 ## 6. Versioning
 
-- Version in the path: `/api/v1/…`. In v1 we may **add** fields; clients ignore unknown fields.
-- Removing/renaming a field or changing a meaning → `/api/v2/…`, v1 kept running until both teams switched.
-- Changes are made together: this file, the tests (`tests/*Test.php`) and the mock (`public/mock-writy/`).
+`/api/v1/…`: within v1 only additive changes; clients ignore unknown fields; breaking → `/api/v2/…`.
+v1.1 added `version`, `updated_at`, the PATCH and the reflection-updates endpoint. Contract changes are made together in
+`WRITY_API.md`, this file, the tests and `public/mock-writy/`.
 
-## 7. Without the real Writy: the mock
+## 7. Tests and results (15 Dec 2026)
 
-If `WRITY_API_URL` is **not** set, WaveSpace uses a built-in stand-in at `/mock-writy/` (clearly labelled
-"Demo stand-in"). It implements exactly the contract above – the import page (which calls our real
-`/api/v1/reflections/{id}` over HTTP), `/api/v1/imports/{id}` and `/api/v1/stories` – and stores its stories in the
-`mock_writy_stories` table. Setting `WRITY_API_URL` + `WRITY_API_KEY` switches to the real Writy, no code change.
-In mock mode the mock is disabled (404) as soon as `WRITY_API_URL` is set.
-
-## 8. Tests and results
-
-Run: `composer test` (unit + database). HTTP tests: start the local server (see `tests/ReflectionApiHttpTest.php`), then
+Run: `composer test`. With HTTP tests: start the local server (see `tests/ReflectionApiHttpTest.php`), then
 `WS_API_BASE=http://127.0.0.1:8099 WS_API_KEY=testkey composer test`.
 
-| Requirement | Test(s) | Result 15 Dec 2026 |
+| Requirement | Test(s) | Result |
 |---|---|---|
-| Open/close only by owner | `LockerSessionTest::testOnlyTheOwnerCanOpen`, `…CanClose`, `testRevokedLockerCannotBeOpened` | ✅ |
-| No double state changes | `testDoubleClickOnOpenDoesNotCreateASecondSession`, `testDoubleClickOnCloseKeepsTheFirstCloseTime`, `testDatabaseRefusesTwoOpenSessionsForOneLocker` | ✅ |
-| API valid request, no personal data | `ReflectionTest::testValidRequestReturnsTheReflectionWithoutPersonalData`, HTTP `testValidThenReused` | ✅ |
-| Wrong / missing key → 401 | HTTP `testMissingKeyGives401`, `testWrongKeyGives401AndDoesNotBurnTheToken` | ✅ |
-| Expired token → 410 | `testExpiredTokenGives410`, `testNewTransferCancelsTheOldLink` | ✅ |
-| Reused token → 409 | `testReusedTokenGives409`, HTTP `testValidThenReused` | ✅ |
-| Another user's reflection → 403 | `testTokenForAnotherUsersReflectionGives403`, `testCannotWriteOnAnotherUsersSession`, `testCannotStartATransferForSomeoneElsesReflection` | ✅ |
-| Not found → 404 | `testUnknownReflectionGives404`, HTTP `testNotFoundAndBadId` | ✅ |
-| No duplicates after import | `testImportedReflectionIsLockedSoNoDuplicateIsCreated`; manual: "Save to Writy" again → `continue_url` | ✅ |
-| Writy slow / unavailable | `WrityClientTest` (timeout, HTTP 503, wrong key, HTML answer, stale cache), `testWrityBeingDownNeverLosesTheReflection`; manual: unreachable Writy → 503 friendly message after 10 s, reflection kept | ✅ |
-| Contract validation (Writy → us) | `WrityClientTest::testContinueLinkToAnotherSiteIsRejected`, `testUnknownImportStatusBreaksTheContract`, story cleaning tests | ✅ |
+| Open/close only by owner, no double changes | `LockerSessionTest` (9 tests) | ✅ |
+| Import API: valid, no personal data, version | `ReflectionTest::testValidRequest…`, `ReflectionUpdateTest::testImportResponseCarriesTheVersion`, HTTP `testValidThenReused` | ✅ |
+| Wrong / missing key → 401 (token not used up) | HTTP `testMissingKeyGives401`, `testWrongKeyGives401AndDoesNotBurnTheToken`, PATCH without key | ✅ |
+| Token: 30 min, expired 410, reused 409, other user 403, unknown 404 | `ReflectionTest` | ✅ |
+| No duplicates, one account | `testImportedReflectionIsLockedSoNoDuplicateIsCreated`; stand-in dedupe + transfer mapping (browser test) | ✅ |
+| Update: nothing changes before confirmation | `ReflectionUpdateTest::testProposalChangesNothingUntilTheOwnerConfirms` | ✅ |
+| Update: owner applies / rejects / double click | `testOwnerAppliesAndVersionGoesUp`, `testOwnerCanReject` | ✅ |
+| Update: other account cannot see or decide | `testAnotherUserCanNeitherSeeNorDecide` | ✅ |
+| Update: version conflicts, idempotent retries, superseded, expired, wrong transfer, validation | 7 more `ReflectionUpdateTest` tests + HTTP `testUpdateInWaveSpaceOverHttp` | ✅ |
+| Writy slow / down / junk / stale > 1 h / not https | `WrityClientTest` (23 tests), `testWrityBeingDownNeverLosesTheReflection` | ✅ |
 | Regression booking + payment | `LockerTest`, `BookingFlowTest`, `StaffTest`, `PricingTest` | ✅ |
-| **Total** | `composer test` with HTTP tests | **77 tests, 178 assertions, all passing** |
-| Against the real Writy | same flow with `WRITY_API_URL` set on Render | ⏳ when Writy's endpoints are live |
+| **Total** | `composer test` with HTTP tests | **95 tests, 228 assertions, all passing** |
+| Against the real Writy | `WRITY_API_URL` + `WRITY_API_KEY` on Render, joint tests in `WRITY_API.md` §E | ⏳ when Writy's side is live |
 
-End-to-end in a real browser (headless Chrome, desktop 1280 px and phone 375 px, mock mode): open → close →
-"How was your session?" → Save to Writy → Writy import page → story → back to WaveSpace → "In Writy" +
-"Continue writing in Writy →". No JavaScript errors, no horizontal scroll at 375 px.
+Browser end-to-end (headless Chrome, 1280 px and 375 px, stand-in Writy):
+1. close locker → write → Save to Writy
+2. the import URL has no token after the redirect
+3. import → choose "stay in Writy"
+4. My locker later shows "In Writy" by itself
+5. private and published-but-not-shared stories are **not** on the map; shared ones are; withdrawn ones disappear
+6. edit in Writy → Update in WaveSpace → confirmation screen → applied → back in Writy: "WaveSpace confirmed"
+
+No JavaScript errors, no horizontal scroll.

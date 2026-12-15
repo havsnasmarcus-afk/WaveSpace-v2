@@ -43,12 +43,17 @@ final class ReflectionApiHttpTest extends SessionTestCase
     }
 
     /** @return array{0:int,1:array} status + decoded JSON */
-    private function get(string $path, array $headers): array
+    private function get(string $path, array $headers, string $method = 'GET', ?array $json = null): array
     {
-        $ctx = stream_context_create(['http' => ['method' => 'GET', 'header' => implode("\r\n", $headers),
+        if ($json !== null) {
+            $headers[] = 'Content-Type: application/json';
+        }
+        $ctx = stream_context_create(['http' => ['method' => $method, 'header' => implode("\r\n", $headers),
+                                                 'content' => $json === null ? '' : json_encode($json),
                                                  'timeout' => 10, 'ignore_errors' => true]]);
         $body = file_get_contents($this->base . $path, false, $ctx);
-        preg_match('#^HTTP/\S+ (\d{3})#', $http_response_header[0], $m);
+        $hdrs = function_exists('http_get_last_response_headers') ? http_get_last_response_headers() : (get_defined_vars()['http_response_header'] ?? []);
+        preg_match('#^HTTP/\S+ (\d{3})#', $hdrs[0], $m);
         return [(int) $m[1], json_decode((string) $body, true) ?? []];
     }
 
@@ -75,7 +80,7 @@ final class ReflectionApiHttpTest extends SessionTestCase
     {
         [$s, $j] = $this->get("/api/v1/reflections/{$this->reflectionId}", $this->auth());
         $this->assertSame(200, $s);
-        $this->assertSame(['id', 'transfer_id', 'title', 'body', 'created_at', 'beach', 'session', 'source'], array_keys($j));
+        $this->assertSame(['id', 'transfer_id', 'title', 'body', 'created_at', 'updated_at', 'version', 'beach', 'session', 'source'], array_keys($j));
         [$s2, $j2] = $this->get("/api/v1/reflections/{$this->reflectionId}", $this->auth());
         $this->assertSame([409, 'token_used'], [$s2, $j2['error']['code']]);
     }
@@ -84,5 +89,32 @@ final class ReflectionApiHttpTest extends SessionTestCase
     {
         $this->assertSame(404, $this->get('/api/v1/reflections/999999999', $this->auth())[0]);
         $this->assertSame(404, $this->get('/api/v1/reflections/0', $this->auth())[0]);
+    }
+
+    // ---- PATCH /api/v1/reflections/{id} + GET /api/v1/reflection-updates/{id} (US10) ----------
+
+    public function testUpdateInWaveSpaceOverHttp(): void
+    {
+        [$s, $imported] = $this->get("/api/v1/reflections/{$this->reflectionId}", $this->auth());
+        $this->assertSame(200, $s);
+        $path = "/api/v1/reflections/{$this->reflectionId}";
+        $body = ['transfer_id' => $imported['transfer_id'], 'title' => 'Edited in Writy', 'body' => 'New text',
+                 'expected_version' => $imported['version']];
+        $key = ['Authorization: Bearer ' . $this->key, 'Idempotency-Key: http-test-' . $this->reflectionId];
+
+        $this->assertSame(401, $this->get($path, ['Idempotency-Key: x-12345678'], 'PATCH', $body)[0]);
+        [$s, $j] = $this->get($path, $key, 'PATCH', $body);
+        $this->assertSame([202, 'awaiting_confirmation'], [$s, $j['status']]);
+        $this->assertStringContainsString('/account.html?update=' . $j['update_id'], $j['confirm_url']);
+        [$s2, $j2] = $this->get($path, $key, 'PATCH', $body);                     // retry
+        $this->assertSame([200, $j['update_id']], [$s2, $j2['update_id']]);
+
+        [$s3, $st] = $this->get("/api/v1/reflection-updates/{$j['update_id']}", ['Authorization: Bearer ' . $this->key]);
+        $this->assertSame([200, 'awaiting_confirmation'], [$s3, $st['status']]);
+
+        [$s4, $c] = $this->get($path, ['Authorization: Bearer ' . $this->key, 'Idempotency-Key: http-other-' . $this->reflectionId],
+                               'PATCH', ['expected_version' => 99] + $body);
+        $this->assertSame([409, 'version_conflict', 1], [$s4, $c['error']['code'], $c['error']['current_version']]);
+        $this->assertSame(405, $this->get($path, $key, 'DELETE')[0]);
     }
 }

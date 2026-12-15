@@ -206,4 +206,27 @@ final class WrityClientTest extends TestCase
         ]))->latest(5);
         $this->assertSame(['Rita S.', 'Joe'], array_column($r['stories'], 'author'));
     }
+
+    public function testStoriesOlderThanOneHourAreNotShownWhenWrityIsDown(): void
+    {
+        $this->client(200, $this->body([$this->story()]))->latest(5);
+        $this->cache->items['stories:all']['saved'] -= WrityClient::STALE_MAX + 1;
+        $this->expectException(WrityUnavailable::class);
+        $this->client(503, 'down')->latest(5);
+    }
+
+    public function testKeysOnlyTravelOverHttps(): void
+    {
+        new WrityClient('http://127.0.0.1:8099/mock-writy', 'k', $this->cache);   // local tests are fine
+        $this->expectException(InvalidArgumentException::class);
+        new WrityClient('http://writy.example', 'k', $this->cache);
+    }
+
+    public function testOnlyWritysOwnPagesCountAsWrity(): void
+    {
+        $c = new WrityClient('https://writy.test', 'k', $this->cache);
+        $this->assertTrue($c->isWrityUrl('https://writy.test/?page=story&id=1'));
+        $this->assertFalse($c->isWrityUrl('https://writy.test.evil.example/'));
+        $this->assertFalse($c->isWrityUrl('javascript:alert(1)'));
+    }
 }

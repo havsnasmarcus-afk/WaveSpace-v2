@@ -67,6 +67,8 @@ final class WrityClient
 {
     public const TIMEOUT = 10;            // seconds (Render's free plan can take ~1 min to wake up)
     public const CACHE_TTL = 60;          // seconds a stories answer counts as fresh
+    public const STALE_MAX = 3600;        // never show saved stories older than 1 hour (authors may have withdrawn them)
+    public const MAX_BYTES = 1000000;     // bounded answers: read at most 1 MB from Writy
     public const MAX_LIMIT = 30;
 
     private string $base;
@@ -79,6 +81,11 @@ final class WrityClient
     {
         if (!preg_match('#^https?://[^/]+#i', $baseUrl)) {
             throw new InvalidArgumentException('WRITY_API_URL must be an http(s) URL.');
+        }
+        // keys only travel over HTTPS (plain http only for a server on this machine, e.g. local tests)
+        $host = strtolower((string) parse_url($baseUrl, PHP_URL_HOST));
+        if (stripos($baseUrl, 'https://') !== 0 && !in_array($host, ['localhost', '127.0.0.1', '::1', '[::1]'], true)) {
+            throw new InvalidArgumentException('WRITY_API_URL must use https://.');
         }
         $this->base      = rtrim($baseUrl, '/');
         $this->apiKey    = $apiKey;
@@ -120,7 +127,7 @@ final class WrityClient
             $this->cache->save($key, $limit, $stories);
             return $this->result($stories, 'live', false, time());
         } catch (WrityUnavailable $e) {
-            if ($cached) {
+            if ($cached && time() - $cached['saved'] <= self::STALE_MAX) {
                 return $this->result(array_slice($cached['stories'], 0, $limit), 'cache', true, $cached['saved']) + ['warning' => $e->getMessage()];
             }
             throw $e;
@@ -266,12 +273,14 @@ final class WrityClient
             'method' => 'GET', 'header' => implode("\r\n", $headers), 'timeout' => $timeout,
             'ignore_errors' => true, 'follow_location' => 0,
         ]]);
-        $body = @file_get_contents($url, false, $ctx);
+        $body = @file_get_contents($url, false, $ctx, 0, self::MAX_BYTES);
         if ($body === false) {
             throw new WrityUnavailable('Writy did not answer in time.');
         }
         $status = 0;
-        foreach ($http_response_header ?? [] as $h) {
+        // PHP 8.4+: http_get_last_response_headers(); older PHP: the magic $http_response_header variable
+        $responseHeaders = function_exists('http_get_last_response_headers') ? (http_get_last_response_headers() ?? []) : ($http_response_header ?? []);
+        foreach ($responseHeaders as $h) {
             if (preg_match('#^HTTP/\S+\s+(\d{3})#', $h, $m)) {
                 $status = (int) $m[1];
             }

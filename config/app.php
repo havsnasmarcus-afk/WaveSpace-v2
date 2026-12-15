@@ -104,5 +104,10 @@ function writy_outgoing_key(): string
 function writy_client(): WrityClient
 {
     $base = writy_is_mock() ? ws_public_url() . '/mock-writy' : (string) getenv('WRITY_API_URL');
-    return new WrityClient($base, writy_outgoing_key(), new DbStoryCache(db()));
+    try {
+        return new WrityClient($base, writy_outgoing_key(), new DbStoryCache(db()));
+    } catch (InvalidArgumentException $e) {
+        error_log('WaveSpace: ' . $e->getMessage());       // misconfigured: behave like "Writy unavailable", never a 500
+        throw new WrityUnavailable('Writy is not configured correctly.');
+    }
 }

@@ -29,10 +29,11 @@ transaction that is rolled back, so the test database stays clean.
 | `tests/BookingFlowTest.php` | DB, critical flows | browse → book → PIN + paid payment + map count −1; cancel → period ends → locker released; auto-renew charges and extends; DB rejects two active subscriptions on one locker (US1–US4) |
 | `tests/StaffTest.php` | DB | NIF check digit; duplicate NIF; only admins grant admin; cannot deactivate yourself; create beach + add lockers; rented locker cannot be deleted (US6) |
 | `tests/ConfigTest.php` | unit, no DB | Render `DATABASE_URL` parsing: internal/external host, SSL, encoded passwords |
-| `tests/WrityClientTest.php` | unit, fake Writy | Writy integration (US7/US9): contract fields, API key + limit + beach sent, other beaches filtered, invalid stories skipped, HTML/`javascript:` links removed, 401 / 500 / non-JSON / timeout reported, fresh + stale cache; import status: imported + continue link, 404 = pending, foreign continue link rejected, unknown status, timeout (10 s) |
+| `tests/WrityClientTest.php` | unit, fake Writy | Writy integration (US7/US9): contract fields, API key + limit + beach sent, other beaches filtered, invalid stories skipped, HTML/`javascript:` links removed, 401 / 500 / non-JSON / timeout reported, fresh + stale cache; import status: imported + continue link, 404 = pending, foreign continue link rejected, unknown status, timeout (10 s); stale previews max 1 h, HTTPS only, Writy-host check |
 | `tests/LockerSessionTest.php` | DB | open/close locker (US8): owner only, revoked locker, close without open, double clicks change nothing, DB refuses two open sessions, history with reflections |
-| `tests/ReflectionTest.php` | DB | reflections + `GET /api/v1/reflections/{id}` logic (US9): validation, closed session only, one per session, other user's session, valid fetch without personal data, token hashed, 409 reused, 410 expired / replaced, 403 other user's token / bad token, 404, no edit after import, Writy down keeps the reflection |
-| `tests/ReflectionApiHttpTest.php` | HTTP (local server) | the real endpoint: 401 missing / wrong key (token not burnt), 200 then 409, 404 – skipped unless `WS_API_BASE` + `WS_API_KEY` are set |
+| `tests/ReflectionTest.php` | DB | reflections + `GET /api/v1/reflections/{id}` logic (US9): validation, closed session only, one per session, other user's session, valid fetch without personal data, token hashed, 409 reused, 410 expired / replaced, 403 other user's token / bad token, 404, token valid 30 min, no edit after import, Writy down keeps the reflection |
+| `tests/ReflectionUpdateTest.php` | DB | "Update in WaveSpace" (US10): nothing changes before the owner confirms, apply (version + 1, double click safe), reject, other account cannot see/decide, version conflict (before and after the proposal), idempotent retry, superseded, expired, only the importing transfer may propose, validation, 404 |
+| `tests/ReflectionApiHttpTest.php` | HTTP (local server) | the real endpoint: 401 missing / wrong key (token not burnt), 200 then 409, 404; PATCH → 202, retry → 200 same proposal, status endpoint, 409 `version_conflict`, 405 – skipped unless `WS_API_BASE` + `WS_API_KEY` are set |
 
 ### Latest run
 2026-11-22 · macOS · PHP 8.6.0 · PostgreSQL 16 · PHPUnit 9.6.39 · local `wavespace_test` seeded from `schema.sql`
@@ -80,11 +81,11 @@ macOS · PHP 8.6 · PostgreSQL 16 · PHPUnit 9.6 · fresh `wavespace_test` from 
 
 ```
 WS_API_BASE=http://127.0.0.1:8099 WS_API_KEY=testkey composer test
-OK (77 tests, 178 assertions)
+OK (95 tests, 228 assertions)          ← after contract v1.1
 composer test   (no server)
-OK, 73 tests run, 4 HTTP tests skipped
+OK, 90 tests run, 5 HTTP tests skipped
 ```
-Pricing 8 · Config 4 · WrityClient 20 · Locker 7 · BookingFlow 4 · Staff 6 · LockerSession 9 · Reflection 15 · ReflectionApiHttp 4.
+Pricing 8 · Config 4 · WrityClient 23 · Locker 7 · BookingFlow 4 · Staff 6 · LockerSession 9 · Reflection 16 · ReflectionUpdate 13 · ReflectionApiHttp 5.
 Booking and payment tests (regression) unchanged and green.
 
 ## 2. Manual test checklist
@@ -123,16 +124,20 @@ Mark ✅ / ❌ and note the bug if it fails.
 | 27 | My locker | **Open locker**, then click it again / refresh | "Locker #X is open · Opened <time>"; still one session | | |
 | 28 | My locker | **Close locker – I've finished surfing** | "How was your session?" editor in Writy style, cursor in Title; Skip closes it | | |
 | 29 | My locker | Save empty, then title + text → **Save** | errors next to the form; then saved, shown under "Surf sessions" | | |
-| 30 | My locker | **Save to Writy** → Import → Back to WaveSpace | Writy import page → story; back: "In Writy" + "Continue writing in Writy →", no "Save to Writy" button | | |
-| 31 | My locker | Open the old import link again (back button) | Writy shows "already used" (409); no second story | | |
+| 30 | My locker | **Save to Writy** → Import → Back to WaveSpace | Writy import page (address bar without token) → choice "Continue writing / Back to WaveSpace"; back: "In Writy" + "Continue writing in Writy →", no "Save to Writy" button | | |
+| 31 | My locker | Open the old import link again (back button) | Writy shows "already used" / "nothing to import"; no second story | | |
 | 32 | My locker | Phone width 375 px: steps 27–30 | no horizontal scroll, buttons full width, readable | | |
+| 33 | Writy | Import, then stay in Writy; later open My locker | session shows "In Writy" without clicking anything | | |
+| 34 | Writy → Map | Publish only / then "Share preview on WaveSpace" / then "Stop sharing" | not on map / on map (that beach only) / gone again | | |
+| 35 | Writy → My locker | Edit text in Writy → **Update in WaveSpace** | WaveSpace shows current vs new text; nothing changed yet | | |
+| 36 | My locker | **Update in WaveSpace** / **Keep current version**, then **Back to Writy** | text replaced / unchanged; Writy shows the confirmed result | | |
 
 Tested by: Marcus Walter Date:22/11-26 URL: https://gnomo.fe.up.pt/~up202608623/
 
 ## 2b. Integration tests – WaveSpace ↔ Writy (Assignment 3)
 
 Risk-based: what can go wrong when WaveSpace depends on another system (and Writy on us), and how each case is tested.
-Contract: `docs/integration.md`. Without `WRITY_API_URL` the built-in stand-in `public/mock-writy/` plays Writy, over real HTTP.
+Contract: `docs/WRITY_API.md` v1.1 (our side: `docs/integration.md`). Without `WRITY_API_URL` the built-in stand-in `public/mock-writy/` plays Writy, over real HTTP.
 
 | # | Risk | How it is tested | Expected | Result 2026-12-15 (local, mock Writy) |
 |---|---|---|---|---|
@@ -147,8 +152,15 @@ Contract: `docs/integration.md`. Without `WRITY_API_URL` the built-in stand-in `
 | I9 | Stories: Writy down | `WrityClientTest` stale cache; unreachable host | cached stories from DB, or friendly 503 | ✅ |
 | I10 | Stories about the wrong beach | `beach_id` filter test + map panel | only that beach's stories | ✅ |
 | I11 | Full flow in a browser | headless Chrome 1280 px + 375 px: open → close → write → Save to Writy → import → back | "Continue writing in Writy →", no JS errors, no horizontal scroll | ✅ |
-| I12 | Regression: rest of WaveSpace | `composer test` | all green | ✅ 77 tests |
-| I13 | Against the REAL Writy | `WRITY_API_URL` + keys on Render | same as I1–I11 | ⏳ when Writy's endpoints are live |
+| I12 | Regression: rest of WaveSpace | `composer test` | all green | ✅ 95 tests |
+| I13 | Token leaks via URL / referrer | browser test: import page URL after arrival; `Referrer-Policy: no-referrer` | token gone from the address bar | ✅ |
+| I14 | Lost response / retry | `token_used` with existing story → treated as success; new transfer mapped to the same story | one story | ✅ (stand-in) |
+| I15 | Partner changes user data without consent | PATCH with valid key only | proposal stored, reflection unchanged until owner confirms | ✅ |
+| I16 | Silent overwrite | old `expected_version` / change before confirmation | 409 `version_conflict` / status `conflict` | ✅ |
+| I17 | Retried update creates duplicates | same Idempotency-Key twice / different body | same proposal / 422 | ✅ |
+| I18 | Previews without consent | published-not-shared, private, withdrawn | not on WaveSpace | ✅ (browser test) |
+| I19 | Stale previews forever | cache older than 1 h + Writy down | friendly 503 instead of old previews | ✅ |
+| I20 | Against the REAL Writy | `WRITY_API_URL` + keys on Render, joint tests in `WRITY_API.md` §E | same as above | ⏳ when Writy's side is live |
 
 ## 3. UX/UI review with the LLM
 

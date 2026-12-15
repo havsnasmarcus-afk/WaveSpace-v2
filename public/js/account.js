@@ -7,8 +7,12 @@ import { SIZE_INFO, termLabel, HELP_TOPICS } from './catalog.js';
 import { $, esc, money, fmtDate, toast, renderErrors, withBusy, formatCardInput, formatExpiryInput } from './ui.js';
 
 const root = $('#locker');
+const query = new URLSearchParams(location.search);
 const state = { user: null, subs: [], payments: [], writyMock: false, editor: null,
-  currentId: Number(new URLSearchParams(location.search).get('sub')) || null };
+  // "Update in WaveSpace" (US10): Writy sends the owner here with ?update=<id> to confirm or reject
+  pendingUpdate: Number(query.get('update')) || null, update: null,
+  currentId: Number(query.get('sub')) || null };
+const autoChecked = new Set(); // reflections already re-checked with Writy during this page view
 let billingSubId = null;
 
 const current = () => state.subs.find((s) => s.id === state.currentId) || state.subs[0];
@@ -131,6 +135,97 @@ function sessionsHtml(s) {
         </li>`;
       }).join('')}</ul>
     </section>`;
+}
+
+// ---- "Update in WaveSpace" (US10) --------------------------------------------------------------
+const UPDATE_STATUS = {
+  applied: 'Updated. Your reflection in WaveSpace now has the text from Writy.',
+  rejected: 'You kept your current version. Nothing was changed.',
+  conflict: 'Not updated: this reflection changed in WaveSpace after Writy read it. Send the update again from Writy.',
+  expired: 'This update request has expired. Send it again from Writy.',
+  superseded: 'A newer update from Writy replaced this one.',
+};
+
+function backToWrityUrl(u) {
+  if (!u.return_url) return null;
+  try {
+    const url = new URL(u.return_url);
+    if (!/^https?:$/.test(url.protocol)) return null;
+    url.searchParams.set('wavespace_update', String(u.update.update_id));
+    return url.href;
+  } catch { return null; }
+}
+
+function updateHtml() {
+  const u = state.update;
+  if (!u) return '';
+  if (u.error) {
+    return `<section class="card mt-6 p-6" role="alert"><h2 class="display text-xl">Update from Writy</h2>
+      <p class="mt-2 text-muted">${esc(u.error)}</p></section>`;
+  }
+  const waiting = u.update.status === 'awaiting_confirmation';
+  const back = backToWrityUrl(u);
+  const col = (label, t) => `<div class="rounded-xl p-4" style="background:var(--cream);border:1px solid var(--line)">
+      <p class="text-[0.9rem] font-semibold text-muted">${label}</p>
+      <p class="mt-1 font-bold">${esc(t.title)}</p>
+      <p class="mt-1 whitespace-pre-wrap text-[0.95rem]" style="overflow-wrap:anywhere;max-height:16rem;overflow:auto">${esc(t.body)}</p></div>`;
+  return `
+    <section class="card mt-6 p-6" aria-labelledby="upd-h" aria-live="polite">
+      <h2 id="upd-h" class="display text-xl">Update from Writy</h2>
+      <p class="mt-1 text-[0.95rem] text-muted">Your reflection from ${esc(u.beach)}, ${esc(fmtWhen(u.session_opened_at))}.
+        ${waiting ? 'Writy asks to replace it with the text you wrote there. Nothing changes unless you confirm.' : ''}</p>
+      <div class="mt-4 grid gap-4 md:grid-cols-2">${col('Now in WaveSpace', u.current)}${col('From Writy', u.proposed)}</div>
+      ${waiting
+        ? `<div class="mt-4 flex flex-wrap gap-3">
+             <button id="upd-apply" class="btn btn-ocean w-full sm:w-auto">Update in WaveSpace</button>
+             <button id="upd-reject" class="btn btn-outline w-full sm:w-auto">Keep current version</button></div>`
+        : `<p class="mt-4 font-semibold" role="status">${esc(UPDATE_STATUS[u.update.status] || u.update.status)}</p>`}
+      ${back && !waiting ? `<a class="btn btn-outline mt-4" href="${esc(back)}">Back to Writy</a>` : ''}
+    </section>`;
+}
+
+async function openUpdate() {
+  const id = state.pendingUpdate;
+  state.pendingUpdate = null;
+  try {
+    state.update = await api.reflection('update_preview', { update_id: id });
+    state.currentId = state.update.subscription_id;
+  } catch (err) {
+    state.update = { error: err instanceof ApiError ? err.message : 'Could not load the update.' };
+  }
+  render();
+  $('#upd-h')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+}
+
+async function decideUpdate(btn, decision) {
+  root.querySelectorAll('#upd-apply, #upd-reject').forEach((b) => { b.disabled = true; });
+  await withBusy(btn, async () => {
+    try {
+      const res = await api.reflection('update_decide', { update_id: state.update.update.update_id, decision });
+      state.update.update = res.update;
+      toast(res.message, res.update.status === 'applied' || res.update.status === 'rejected' ? 'success' : 'error');
+      await load();
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : 'Unexpected error.', 'error');
+      root.querySelectorAll('#upd-apply, #upd-reject').forEach((b) => { b.disabled = false; });
+    }
+  });
+}
+
+// The surfer may stay in Writy after importing, so reflections that were sent but not confirmed yet are re-checked
+// quietly (server-side) when this page loads.
+async function quietWrityChecks() {
+  const sent = state.subs.flatMap((s) => (s.sessions || []).map((x) => x.reflection))
+    .filter((r) => r && r.writy_status === 'sent' && !autoChecked.has(r.id));
+  let changed = false;
+  for (const r of sent) {
+    autoChecked.add(r.id);
+    try {
+      const res = await api.reflection('check_writy', { reflection_id: r.id });
+      if (res.status === 'imported') changed = true;
+    } catch { /* Writy asleep: the "Check Writy again" link stays */ }
+  }
+  if (changed) await load();
 }
 
 function openEditor(s, sessionId, note = '') {
@@ -280,6 +375,7 @@ function render() {
              <p class="mt-1 text-[0.95rem]" style="color:#d6e8ef">This locker is no longer active.</p>`}
       </section>
     </div>
+    ${updateHtml()}
     ${editorHtml(s)}
     ${sessionsHtml(s)}
 
@@ -325,6 +421,8 @@ function render() {
 function bind(s) {
   root.querySelectorAll('[data-sub]').forEach((b) => b.addEventListener('click', () => { state.currentId = Number(b.dataset.sub); render(); }));
   bindSessions(s);
+  $('#upd-apply')?.addEventListener('click', (e) => decideUpdate(e.currentTarget, 'apply'));
+  $('#upd-reject')?.addEventListener('click', (e) => decideUpdate(e.currentTarget, 'reject'));
   $('#new-code')?.addEventListener('click', (e) => act(e.currentTarget, { action: 'new_code', subscription_id: s.id }));
   $('#renew')?.addEventListener('click', (e) => act(e.currentTarget, { action: 'renew', subscription_id: s.id }));
   // SPEC 3.4: cancelling is one click; access stays until the end of the paid period (and "Renew" undoes it)
@@ -376,6 +474,8 @@ async function load() {
     state.payments = data.payments;
     state.writyMock = !!data.writy_mock;
     render();
+    if (state.pendingUpdate) openUpdate();
+    else quietWrityChecks();
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) return loggedOut();
     root.innerHTML = `<h1 class="display text-[2.2rem] sm:text-5xl">My locker</h1>
@@ -413,7 +513,10 @@ async function init() {
   }
   if (!state.user) {
     loggedOut();
-    openAuth({ message: 'Log in to see your locker and access code.' });
+    openAuth({ message: state.pendingUpdate
+      ? 'Log in to WaveSpace to review the update from Writy.'
+      : 'Log in to see your locker and access code.' });
+    history.replaceState(null, '', 'account.html');
     return;
   }
   // back from Writy's import page: ask Writy (server-side) whether the import really happened

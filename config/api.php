@@ -40,6 +40,7 @@ function json_out(array $data, int $status = 200): void
     http_response_code($status);
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store');
+    header('Referrer-Policy: no-referrer');
     echo json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
     exit;
 }
@@ -112,9 +113,9 @@ function api_staff(): array
 // ---------------------------------------------------------------- public server-to-server API (api/v1)
 
 /** v1 error format: {"error": {"code": "...", "message": "..."}} */
-function v1_error(int $status, string $code, string $message): void
+function v1_error(int $status, string $code, string $message, array $extra = []): void
 {
-    json_out(['error' => ['code' => $code, 'message' => $message]], $status);
+    json_out(['error' => ['code' => $code, 'message' => $message] + $extra], $status);
 }
 
 /** The value of a request header, also when Apache/a rewrite moved it (REDIRECT_HTTP_…). */

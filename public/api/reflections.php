@@ -7,6 +7,7 @@ require_once __DIR__ . '/_boot.php';
  *   save           save in WaveSpace only
  *   send_to_writy  save in WaveSpace FIRST, then create a one-time transfer and return Writy's import URL
  *   check_writy    ask Writy (server-side) whether it imported the reflection; stores the continuation link
+ *   update_preview / update_decide   "Update in WaveSpace" (US10): the owner sees Writy's proposed text and applies or rejects it
  */
 api_method('POST');
 api_csrf();
@@ -89,6 +90,24 @@ try {
             $continue = writy_check($uid, (int) ($b['reflection_id'] ?? 0));
             json_out(['status' => $continue !== null ? 'imported' : 'not_imported', 'continue_url' => $continue]);
             // no break
+        case 'update_preview':
+            json_out(ReflectionService::previewUpdate(db(), $uid, (int) ($b['update_id'] ?? 0)));
+            // no break
+        case 'update_decide':
+            $decision = (string) ($b['decision'] ?? '');
+            if (!in_array($decision, ['apply', 'reject'], true)) {
+                json_error('Choose apply or reject.', 400);
+            }
+            $u = ReflectionService::decideUpdate(db(), $uid, (int) ($b['update_id'] ?? 0), $decision === 'apply');
+            $messages = [
+                'applied'    => 'Your reflection in WaveSpace now has the text from Writy.',
+                'rejected'   => 'Kept your current version. Nothing was changed.',
+                'conflict'   => 'Not updated: the reflection changed in WaveSpace after Writy read it. Send the update again from Writy.',
+                'expired'    => 'This update request has expired. Send it again from Writy.',
+                'superseded' => 'A newer update from Writy replaced this one.',
+            ];
+            json_out(['message' => $messages[$u['status']] ?? 'Done.', 'update' => $u, 'return_url' => $u['return_url']]);
+            // no break
         default:
             json_error('Unknown action.', 400);
     }
@@ -96,4 +115,6 @@ try {
     json_out(['error' => WRITY_WAKING, 'errors' => [], 'code' => 'writy_unavailable'], 503);
 } catch (SessionDenied $e) {
     json_error($e->getMessage(), 403);
+} catch (ApiProblem $e) {
+    json_error($e->getMessage(), $e->status);
 }

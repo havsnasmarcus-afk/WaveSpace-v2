@@ -8,6 +8,7 @@ declare(strict_types=1);
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH) ?: '/';
 $routes = [
     '#^/api/v1/reflections/(\d+)/?$#'      => ['/api/v1/reflections.php', 'id'],
+    '#^/api/v1/reflection-updates/(\d+)/?$#' => ['/api/v1/reflection_updates.php', 'id'],
     '#^/mock-writy/api/v1/imports/(\d+)/?$#' => ['/mock-writy/api.php', 'id', ['route' => 'imports']],
     '#^/mock-writy/api/v1/stories/?$#'     => ['/mock-writy/api.php', null, ['route' => 'stories']],
 ];

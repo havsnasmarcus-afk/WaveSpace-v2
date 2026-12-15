@@ -30,9 +30,10 @@ WaveSpace-v2/
 │   ├── LockerService.php   # availability, booking, PIN, renewals, revoke, card validation
 │   ├── StaffService.php    # KPIs, staff accounts, beaches/lockers inventory, NIF validation
 │   ├── LockerSessionService.php # open/close locker sessions, history (US8)
-│   ├── ReflectionService.php    # reflections, one-time transfer tokens, GET /api/v1/reflections (US9)
+│   ├── ReflectionService.php    # reflections, one-time transfer tokens, GET/PATCH /api/v1/reflections, owner-confirmed updates (US9/US10)
 │   └── WrityClient.php     # Writy API client: stories + import status, 10 s timeout, validation, DB cache (US7/US9)
-├── docs/integration.md     # contract between Writy and WaveSpace (shared with the Writy team)
+├── docs/WRITY_API.md       # contract v1.1 between Writy and WaveSpace (shared with the Writy team – no keys in it!)
+├── docs/integration.md     # WaveSpace's side of the integration: code map, failure handling, security, test results
 ├── public/                 # the only folder served by Apache (→ public_html/)
 │   ├── index.html          # Map: beaches + free lockers
 │   ├── booking.html        # Book: size, term, simulated card payment
@@ -84,7 +85,8 @@ by other applications in the next assignments. The layering rules below did not 
 - Every call has a timeout; every answer is validated against the contract in `docs/` before use.
 - External data is untrusted: strip HTML, allow only http(s) links, escape on output.
 - A failing partner must never break WaveSpace's own features: degrade to cached data or a friendly message.
-- Contract changes: update `docs/integration.md`, the tests and `public/mock-writy/` together.
+- Contract changes: update `docs/WRITY_API.md`, `docs/integration.md`, the tests and `public/mock-writy/` together.
+- A partner may only PROPOSE changes to user data; the user confirms them in WaveSpace (never key + id alone).
 - Tokens handed to other systems: random, stored only as a hash, short-lived, single use (burnt atomically).
 
 ## 7. Workflow for the agent
