@@ -1,7 +1,7 @@
 # WaveSpace ↔ Writy – integration contract v1.2
 
 **Status:** v1.2. It includes Writy's "proposed contract refinements" (15 Dec 2026) and Writy's four follow-ups
-(16 Dec 2026: fresh keys, no expired previews, fresh transfer after a failed fetch, privacy resets sharing).
+(16 Dec 2026: no expired previews, fresh transfer after a failed fetch, privacy resets sharing).
 WaveSpace has implemented its side. This document replaces all earlier versions.
 It is written so that a developer, or an AI coding assistant, can implement Writy's side from it directly.
 
@@ -25,7 +25,7 @@ connected to the real Writy. It follows this document exactly and can be used as
 | 8 | Cache | WaveSpace reuses previews for at most **60 s**. After that it never shows them again without asking Writy – also not when Writy is down (then a "waking up" message). A withdrawn preview disappears within 60 s. |
 | 9 | "Update in WaveSpace" | Included, but Writy can only **propose**. The WaveSpace owner confirms it in WaveSpace. Version check, idempotent, no automatic sync (§C). |
 | 10 | Cold starts | Every call has a 10 s timeout and no automatic retry loops. Show a friendly "waking up" message. Retrying means a **fresh transfer** for imports (decision 1); idempotent calls (A2, A3, C) may simply be repeated. Nothing is lost on either side. |
-| 11 | Keys | **Fresh keys for both directions** (§1). The key from the first brief is retired. |
+| 11 | Keys | **WaveSpace keeps its current key** (§1): it is a school project and the risk is accepted. Writy may keep or renew its own key. |
 | 12 | Private resets sharing | Making a story private **removes** its WaveSpace sharing permission. Republishing does **not** share it again; the author must opt in again. |
 
 ## 1. Credentials
@@ -34,8 +34,8 @@ connected to the real Writy. It follows this document exactly and can be used as
   - `WAVESPACE_API_KEY`: what Writy sends **to WaveSpace**.
   - `WRITY_API_KEY`: what WaveSpace sends **to Writy**.
 - Keys live **only** in environment variables (Render → Environment). They never go in this document, a repository,
-  an AI prompt or the report. Both teams generate **fresh keys** for v1.2 and exchange them privately.
-  The key from the first brief is retired and no longer accepted.
+  an AI prompt or the report. WaveSpace keeps the key it already sent (it appeared in the first brief; we accept
+  that risk for this school project, and renewing it later is only an environment change, no code change).
 - HTTPS only. Bounded requests: 10 s timeout, answers ≤ 1 MB. Never follow redirects with a key attached. Validate every answer before using it.
 
 ---
@@ -272,5 +272,5 @@ v1.1 only adds fields and endpoints to v1.0 (`version`, `updated_at`, C1, C2). v
 
 ## F. What we need from Writy
 1. Confirmation of v1.2 (or the changes you want).
-2. The fresh API key WaveSpace should send (`WRITY_API_KEY`), exchanged privately. WaveSpace sends its fresh key the same way.
+2. The API key WaveSpace should send (`WRITY_API_KEY`) and your API URL, exchanged privately. WaveSpace's key stays the same.
 3. A message when A1–A3 (and C, if you build it) are live, so we can run section E together.
