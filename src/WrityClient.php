@@ -66,8 +66,8 @@ final class ArrayStoryCache implements StoryCache
 final class WrityClient
 {
     public const TIMEOUT = 10;            // seconds (Render's free plan can take ~1 min to wake up)
-    public const CACHE_TTL = 60;          // seconds a stories answer counts as fresh
-    public const STALE_MAX = 3600;        // never show saved stories older than 1 hour (authors may have withdrawn them)
+    public const CACHE_TTL = 60;          // seconds a stories answer may be reused – never longer, also not when Writy is down
+                                          // (contract v1.1: authors may have withdrawn a preview)
     public const MAX_BYTES = 1000000;     // bounded answers: read at most 1 MB from Writy
     public const MAX_LIMIT = 30;
 
@@ -110,9 +110,10 @@ final class WrityClient
     // ---------------------------------------------------------------- stories
 
     /**
-     * Latest public stories (optionally about one beach): fresh cache → live call → stale cache.
+     * Latest shared previews (optionally about one beach): cache younger than 60 s → otherwise a live call.
+     * 'stale' is always false (kept in the answer for compatibility): expired previews are never shown.
      * @return array{stories: array[], source: string, stale: bool, fetched_at: string}
-     * @throws WrityUnavailable when Writy fails and nothing was ever cached
+     * @throws WrityUnavailable when Writy fails and there is no answer younger than 60 s
      */
     public function latest(int $limit = 12, ?int $beachId = null): array
     {
@@ -122,16 +123,9 @@ final class WrityClient
         if ($cached && time() - $cached['saved'] < self::CACHE_TTL && $cached['limit'] >= $limit) {
             return $this->result(array_slice($cached['stories'], 0, $limit), 'cache', false, $cached['saved']);
         }
-        try {
-            $stories = $this->fetchStories($limit, $beachId);
-            $this->cache->save($key, $limit, $stories);
-            return $this->result($stories, 'live', false, time());
-        } catch (WrityUnavailable $e) {
-            if ($cached && time() - $cached['saved'] <= self::STALE_MAX) {
-                return $this->result(array_slice($cached['stories'], 0, $limit), 'cache', true, $cached['saved']) + ['warning' => $e->getMessage()];
-            }
-            throw $e;
-        }
+        $stories = $this->fetchStories($limit, $beachId);   // WrityUnavailable → friendly "waking up" message
+        $this->cache->save($key, $limit, $stories);
+        return $this->result($stories, 'live', false, time());
     }
 
     /** One live call to Writy's stories endpoint. @return array[] normalised stories */

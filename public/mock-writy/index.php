@@ -168,14 +168,16 @@ if ($p === 'import') {
                 unset($_SESSION['import']);
                 go(['page' => 'story', 'id' => $storyId, 'imported' => 1]);
             }
+            // contract v1.1: never retry with this token – it may already be used. The user starts a FRESH transfer.
+            unset($_SESSION['import']);
             $msg = [
-                'token_expired' => 'This link has expired. Click "Save to Writy" again in WaveSpace – your reflection is still saved there.',
-                'token_used'    => 'This link was already used. Click "Save to Writy" again in WaveSpace.',
-            ][$code] ?? ($res['status'] === 0 ? 'WaveSpace is waking up – try again in a moment.' : 'Could not import from WaveSpace right now.');
+                'token_expired' => 'This link has expired.',
+                'token_used'    => 'This link was already used.',
+            ][$code] ?? ($res['status'] === 0 ? 'WaveSpace did not answer in time.' : 'Could not import from WaveSpace right now.');
             page('Import failed', '<h1>Import failed</h1><div class="note bad"><p><strong>' . h($msg) . '</strong></p>'
+                . '<p>Your reflection is still saved in WaveSpace. Go back and click <strong>Save to Writy</strong> again to start a fresh transfer.</p>'
                 . '<p class="muted">WaveSpace answered HTTP ' . h($res['status']) . ' ' . h($code) . '</p></div>'
-                . '<div class="actions"><a class="button button-outline" href="' . h($return) . '">Back to WaveSpace</a>'
-                . ($res['status'] === 0 ? '<form method="post">' . csrf_field() . '<button class="button">Try again</button></form>' : '') . '</div>');
+                . '<div class="actions"><a class="button" href="' . h($return) . '">Back to WaveSpace</a></div>');
         }
         // 3. story + provenance + transfer mapping in ONE transaction; one story per reflection (dedupe)
         $pdo->beginTransaction();

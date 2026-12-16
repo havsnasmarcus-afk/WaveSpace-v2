@@ -1,6 +1,6 @@
 # WaveSpace ↔ Writy integration – WaveSpace's side (Assignment 3)
 
-The **contract shared with Writy** (endpoints, fields, errors, decisions) is [`WRITY_API.md`](WRITY_API.md), v1.1.
+The **contract shared with Writy** (endpoints, fields, errors, decisions) is [`WRITY_API.md`](WRITY_API.md), v1.2.
 This file describes how WaveSpace implements it, how failures are handled, and how it is tested.
 
 | Direction | What | Endpoint | Code |
@@ -48,7 +48,7 @@ Rules
 | `reflections` | one per session (`session_id` unique), `version` for optimistic locking |
 | `writy_transfers` | SHA-256 of the token, `expires_at` (30 min), `used_at`, Writy status + continue link. Unique "imported" per reflection |
 | `reflection_updates` | proposals from Writy: text, `base_version`, `Idempotency-Key` (unique per reflection), status, 30 min |
-| `writy_story_cache` | last good previews per beach (60 s fresh, at most 1 h stale) |
+| `writy_story_cache` | previews per beach, reused for at most 60 s (never shown when older) |
 | `mock_writy_*` | the stand-in Writy only |
 
 ## 3. Failure handling ("a failing partner never breaks WaveSpace")
@@ -57,10 +57,10 @@ Rules
 |---|---|---|
 | Writy asleep / slow (> 10 s) on "Save to Writy" | "Writy is waking up, try again in a moment. Your reflection is saved in WaveSpace." (503, after one timeout only) | saved before Writy is called |
 | User never comes back from Writy | next visit to My locker re-checks quietly and shows "In Writy" | – |
-| Writy's DB failed after fetching (lost response) | user clicks "Save to Writy" again → fresh transfer, same story | – |
+| Writy's fetch failed / its DB failed after fetching (token may be used) | Writy: "Save to Writy again"; My locker shows "Not confirmed by Writy" + **Save to Writy again →** → fresh transfer, same story | – |
 | Import link older than 30 min | Writy: "expired, click Save to Writy again" (410) | reflection unchanged |
-| Writy down, previews seen < 1 h ago | saved previews + notice | `writy_story_cache` |
-| Writy down longer / never seen | "Writy is waking up, try again in a moment." | – |
+| Writy down, previews fetched < 60 s ago | those previews (the normal cache) | `writy_story_cache` |
+| Writy down longer | "Writy is waking up, try again in a moment." – old previews are never shown (an author may have withdrawn one) | – |
 | Writy sends junk / foreign links / HTML / > 1 MB | rejected, same friendly message | – |
 | Misconfigured `WRITY_API_URL` (not https) | same friendly message, logged, never a 500 | – |
 | WaveSpace asleep during "Update in WaveSpace" | Writy: "your writing is safe in Writy, try again" | nothing changed |
@@ -82,7 +82,7 @@ Rules
 
 ## 5. The stand-in Writy (`public/mock-writy/`)
 
-While `WRITY_API_URL` is unset, `/mock-writy/` plays Writy, following `WRITY_API.md` v1.1 over real HTTP:
+While `WRITY_API_URL` is unset, `/mock-writy/` plays Writy, following `WRITY_API.md` v1.2 over real HTTP:
 - token moved into its own session and a clean URL
 - CSRF on its forms
 - import with dedupe and transfer mapping in one transaction
@@ -115,9 +115,9 @@ Run: `composer test`. With HTTP tests: start the local server (see `tests/Reflec
 | Update: owner applies / rejects / double click | `testOwnerAppliesAndVersionGoesUp`, `testOwnerCanReject` | ✅ |
 | Update: other account cannot see or decide | `testAnotherUserCanNeitherSeeNorDecide` | ✅ |
 | Update: version conflicts, idempotent retries, superseded, expired, wrong transfer, validation | 7 more `ReflectionUpdateTest` tests + HTTP `testUpdateInWaveSpaceOverHttp` | ✅ |
-| Writy slow / down / junk / stale > 1 h / not https | `WrityClientTest` (23 tests), `testWrityBeingDownNeverLosesTheReflection` | ✅ |
+| Writy slow / down / junk / previews > 60 s / not https | `WrityClientTest` (23 tests), `testWrityBeingDownNeverLosesTheReflection` | ✅ |
 | Regression booking + payment | `LockerTest`, `BookingFlowTest`, `StaffTest`, `PricingTest` | ✅ |
-| **Total** | `composer test` with HTTP tests | **95 tests, 228 assertions, all passing** |
+| **Total** | `composer test` with HTTP tests | **95 tests, 226 assertions, all passing** |
 | Against the real Writy | `WRITY_API_URL` + `WRITY_API_KEY` on Render, joint tests in `WRITY_API.md` §E | ⏳ when Writy's side is live |
 
 Browser end-to-end (headless Chrome, 1280 px and 375 px, stand-in Writy):

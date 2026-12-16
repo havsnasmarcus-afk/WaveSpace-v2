@@ -8,7 +8,7 @@ import { createBeachMap } from './beachmap.js';
 const POLL_MS = 15000;
 const state = { locations: [], selectedId: null, updated: null, error: null };
 // Writy stories about each beach (US7): loaded once per beach, kept while the 15 s availability poll re-renders
-const beachStories = new Map(); // beach id -> 'loading' | {stories, stale} | {error}
+const beachStories = new Map(); // beach id -> 'loading' | {stories} | {error}
 
 let bm = null;        // shared interactive map (js/beachmap.js), same component the staff use
 let fitted = false;
@@ -66,7 +66,9 @@ function renderSide() {
 }
 
 function storiesCard(l) {
-  const st = beachStories.get(l.id);
+  let st = beachStories.get(l.id);
+  // previews are reused for 60 s at most (contract v1.1) – also while this page stays open
+  if (st && st.at && Date.now() - st.at > 60000) { beachStories.delete(l.id); st = undefined; }
   if (st === undefined) loadStories(l.id);
   let body;
   if (!st || st === 'loading') {
@@ -76,8 +78,7 @@ function storiesCard(l) {
   } else if (!st.stories.length) {
     body = `<p class="mt-2 text-sm text-muted">No stories about ${esc(l.name)} yet. Surf here, close your locker and write the first one.</p>`;
   } else {
-    body = `${st.stale ? '<p class="mt-1 text-xs text-muted">Writy is not answering right now – showing saved stories.</p>' : ''}
-      <ul class="mt-2 space-y-3">${st.stories.map((x) => `
+    body = `<ul class="mt-2 space-y-3">${st.stories.map((x) => `
         <li><p class="font-semibold leading-snug">${x.url ? `<a class="link" href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a>` : esc(x.title)}</p>
           <p class="text-xs text-muted">${esc(x.author)}${x.created_at ? ` · ${esc(fmtDate(x.created_at))}` : ''}</p>
           <p class="mt-1 text-sm" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(x.excerpt)}</p></li>`).join('')}
@@ -95,7 +96,7 @@ async function loadStories(id) {
   beachStories.set(id, 'loading');
   try {
     const r = await api.stories(3, id);
-    beachStories.set(id, { stories: r.stories, stale: !!r.stale });
+    beachStories.set(id, { stories: r.stories, at: Date.now() });
   } catch (err) {
     beachStories.set(id, { error: err instanceof ApiError && err.status === 503 ? err.message : 'Stories are not available right now.' });
     setTimeout(() => beachStories.delete(id), 30000); // try again on a later poll

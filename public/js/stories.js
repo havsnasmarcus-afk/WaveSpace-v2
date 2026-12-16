@@ -3,7 +3,6 @@ import { api, ApiError } from './api.js';
 import { initNav } from './nav.js';
 import { $, esc, fmtDate } from './ui.js';
 
-const time = (iso) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
 async function load() {
   const list = $('#stories');
@@ -27,13 +26,8 @@ async function load() {
     return;
   }
 
-  const { stories, stale, fetched_at: fetchedAt } = res.value;
-  if (stale) {
-    $('#notice').innerHTML = `<p class="rounded-xl px-4 py-3 text-sm" style="background:var(--pill)">
-      Writy is not answering right now, so these are the stories we saved at ${esc(time(fetchedAt))}.
-      <button id="retry" class="link font-bold" type="button">Try again</button></p>`;
-    $('#retry').addEventListener('click', load);
-  }
+  // contract v1.1: previews are never older than 60 s – when Writy is down the friendly message above is shown instead
+  const { stories } = res.value;
   if (!stories.length) {
     list.innerHTML = '<div class="card p-6 sm:col-span-2 lg:col-span-3"><p class="display text-lg">No stories yet</p><p class="mt-2 text-sm text-muted">Be the first to write about your session on Writy.</p></div>';
     return;

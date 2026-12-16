@@ -141,16 +141,22 @@ final class WrityClientTest extends TestCase
         $this->assertCount(1, $this->calls);              // second client never called Writy
     }
 
-    public function testWhenWrityIsDownTheLastStoriesAreShownAsStale(): void
+    public function testExpiredPreviewsAreNotShownWhenWrityIsDown(): void
     {
+        // contract v1.1: after 60 s a preview may have been withdrawn, so it is never shown again without Writy
         $this->client(200, $this->body([$this->story()]))->latest(5);
-        // make the cache old, then Writy times out
         $this->cache->items['stories:all']['saved'] -= WrityClient::CACHE_TTL + 1;
-        $r = $this->client(new RuntimeException('timed out'))->latest(5);
-        $this->assertSame('cache', $r['source']);
-        $this->assertTrue($r['stale']);
-        $this->assertSame('42', $r['stories'][0]['id']);
-        $this->assertArrayHasKey('warning', $r);
+        $this->expectException(WrityUnavailable::class);
+        $this->expectExceptionMessage('did not answer in time');
+        $this->client(new RuntimeException('timed out'))->latest(5);
+    }
+
+    public function testExpiredPreviewsAreReplacedByLiveOnes(): void
+    {
+        $this->client(200, $this->body([$this->story(['id' => 1])]))->latest(5);
+        $this->cache->items['stories:all']['saved'] -= WrityClient::CACHE_TTL + 1;
+        $r = $this->client(200, $this->body([]))->latest(5);     // the author withdrew it in the meantime
+        $this->assertSame([[], 'live'], [$r['stories'], $r['source']]);
     }
 
     public function testStoryAboutAnotherBeachIsNeverShownOnThisBeach(): void
@@ -205,14 +211,6 @@ final class WrityClientTest extends TestCase
             $this->story(['id' => 2, 'author' => ['display_name' => 'Joe']]),
         ]))->latest(5);
         $this->assertSame(['Rita S.', 'Joe'], array_column($r['stories'], 'author'));
-    }
-
-    public function testStoriesOlderThanOneHourAreNotShownWhenWrityIsDown(): void
-    {
-        $this->client(200, $this->body([$this->story()]))->latest(5);
-        $this->cache->items['stories:all']['saved'] -= WrityClient::STALE_MAX + 1;
-        $this->expectException(WrityUnavailable::class);
-        $this->client(503, 'down')->latest(5);
     }
 
     public function testKeysOnlyTravelOverHttps(): void

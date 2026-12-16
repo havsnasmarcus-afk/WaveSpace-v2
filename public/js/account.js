@@ -53,7 +53,7 @@ const counts = (text) => {
   const words = t ? t.split(/\s+/).length : 0;
   return `${words} ${words === 1 ? 'word' : 'words'} · ${text.length} ${text.length === 1 ? 'character' : 'characters'}`;
 };
-const WRITY_STATUS = { imported: 'In Writy', sent: 'Sent to Writy', not_sent: 'Saved in WaveSpace' };
+const WRITY_STATUS = { imported: 'In Writy', sent: 'Not confirmed by Writy', not_sent: 'Saved in WaveSpace' };
 
 function sessionPanel(s) {
   if (s.status !== 'active') return '';
@@ -116,7 +116,9 @@ function sessionsHtml(s) {
         } else if (r && r.writy_status === 'imported') {
           actions = r.continue_url ? `<a class="writy-link" href="${esc(r.continue_url)}">Continue writing in Writy →</a>` : '';
         } else if (r && r.writy_status === 'sent') {
+          // Writy fetched it but never confirmed the import (e.g. its save failed): the way forward is a FRESH transfer
           actions = `<button class="link text-[0.95rem]" data-check="${r.id}">Check Writy again</button>
+                     <button class="writy-link" data-send="${x.id}" style="background:none;border:0;padding:0;font:inherit;cursor:pointer">Save to Writy again →</button>
                      <button class="link text-[0.95rem]" data-write="${x.id}">Edit</button>`;
         } else if (r) {
           actions = `<button class="link text-[0.95rem]" data-write="${x.id}">Edit</button>

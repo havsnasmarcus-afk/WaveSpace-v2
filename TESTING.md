@@ -29,7 +29,7 @@ transaction that is rolled back, so the test database stays clean.
 | `tests/BookingFlowTest.php` | DB, critical flows | browse → book → PIN + paid payment + map count −1; cancel → period ends → locker released; auto-renew charges and extends; DB rejects two active subscriptions on one locker (US1–US4) |
 | `tests/StaffTest.php` | DB | NIF check digit; duplicate NIF; only admins grant admin; cannot deactivate yourself; create beach + add lockers; rented locker cannot be deleted (US6) |
 | `tests/ConfigTest.php` | unit, no DB | Render `DATABASE_URL` parsing: internal/external host, SSL, encoded passwords |
-| `tests/WrityClientTest.php` | unit, fake Writy | Writy integration (US7/US9): contract fields, API key + limit + beach sent, other beaches filtered, invalid stories skipped, HTML/`javascript:` links removed, 401 / 500 / non-JSON / timeout reported, fresh + stale cache; import status: imported + continue link, 404 = pending, foreign continue link rejected, unknown status, timeout (10 s); stale previews max 1 h, HTTPS only, Writy-host check |
+| `tests/WrityClientTest.php` | unit, fake Writy | Writy integration (US7/US9): contract fields, API key + limit + beach sent, other beaches filtered, invalid stories skipped, HTML/`javascript:` links removed, 401 / 500 / non-JSON / timeout reported, fresh cache (60 s), no expired previews when Writy is down; import status: imported + continue link, 404 = pending, foreign continue link rejected, unknown status, timeout (10 s); HTTPS only, Writy-host check |
 | `tests/LockerSessionTest.php` | DB | open/close locker (US8): owner only, revoked locker, close without open, double clicks change nothing, DB refuses two open sessions, history with reflections |
 | `tests/ReflectionTest.php` | DB | reflections + `GET /api/v1/reflections/{id}` logic (US9): validation, closed session only, one per session, other user's session, valid fetch without personal data, token hashed, 409 reused, 410 expired / replaced, 403 other user's token / bad token, 404, token valid 30 min, no edit after import, Writy down keeps the reflection |
 | `tests/ReflectionUpdateTest.php` | DB | "Update in WaveSpace" (US10): nothing changes before the owner confirms, apply (version + 1, double click safe), reject, other account cannot see/decide, version conflict (before and after the proposal), idempotent retry, superseded, expired, only the importing transfer may propose, validation, 404 |
@@ -81,7 +81,7 @@ macOS · PHP 8.6 · PostgreSQL 16 · PHPUnit 9.6 · fresh `wavespace_test` from 
 
 ```
 WS_API_BASE=http://127.0.0.1:8099 WS_API_KEY=testkey composer test
-OK (95 tests, 228 assertions)          ← after contract v1.1
+OK (95 tests, 226 assertions)          ← after contract v1.2
 composer test   (no server)
 OK, 90 tests run, 5 HTTP tests skipped
 ```
@@ -131,13 +131,15 @@ Mark ✅ / ❌ and note the bug if it fails.
 | 34 | Writy → Map | Publish only / then "Share preview on WaveSpace" / then "Stop sharing" | not on map / on map (that beach only) / gone again | | |
 | 35 | Writy → My locker | Edit text in Writy → **Update in WaveSpace** | WaveSpace shows current vs new text; nothing changed yet | | |
 | 36 | My locker | **Update in WaveSpace** / **Keep current version**, then **Back to Writy** | text replaced / unchanged; Writy shows the confirmed result | | |
+| 37 | Writy → Map | Shared story → **Make private** → **Publish** again | not on the map until "Share preview on WaveSpace" is clicked again | | |
+| 38 | Writy → My locker | Import fails after the token was used (e.g. WaveSpace asleep) | Writy: "Save to Writy again", no retry button; My locker: "Not confirmed by Writy" + **Save to Writy again →** works | | |
 
 Tested by: Marcus Walter Date:22/11-26 URL: https://gnomo.fe.up.pt/~up202608623/
 
 ## 2b. Integration tests – WaveSpace ↔ Writy (Assignment 3)
 
 Risk-based: what can go wrong when WaveSpace depends on another system (and Writy on us), and how each case is tested.
-Contract: `docs/WRITY_API.md` v1.1 (our side: `docs/integration.md`). Without `WRITY_API_URL` the built-in stand-in `public/mock-writy/` plays Writy, over real HTTP.
+Contract: `docs/WRITY_API.md` v1.2 (our side: `docs/integration.md`). Without `WRITY_API_URL` the built-in stand-in `public/mock-writy/` plays Writy, over real HTTP.
 
 | # | Risk | How it is tested | Expected | Result 2026-12-15 (local, mock Writy) |
 |---|---|---|---|---|
@@ -159,7 +161,7 @@ Contract: `docs/WRITY_API.md` v1.1 (our side: `docs/integration.md`). Without `W
 | I16 | Silent overwrite | old `expected_version` / change before confirmation | 409 `version_conflict` / status `conflict` | ✅ |
 | I17 | Retried update creates duplicates | same Idempotency-Key twice / different body | same proposal / 422 | ✅ |
 | I18 | Previews without consent | published-not-shared, private, withdrawn | not on WaveSpace | ✅ (browser test) |
-| I19 | Stale previews forever | cache older than 1 h + Writy down | friendly 503 instead of old previews | ✅ |
+| I19 | Withdrawn previews shown from cache | cache older than 60 s + Writy down | friendly 503, no old previews | ✅ |
 | I20 | Against the REAL Writy | `WRITY_API_URL` + keys on Render, joint tests in `WRITY_API.md` §E | same as above | ⏳ when Writy's side is live |
 
 ## 3. UX/UI review with the LLM

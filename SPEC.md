@@ -69,12 +69,12 @@ password reset, multiple languages, reviews.
 *As a surfer, I want to read stories from the Writy writing community inside WaveSpace so that I get to know the
 beaches and the people who surf them.*
 - A **Stories** tab in the header, for everyone (no login). [M]
-- Stories come from Writy's REST API, called by WaveSpace's server with an API key; the browser never calls Writy. Contract: `docs/WRITY_API.md` (v1.1). [A `WrityClientTest::testSendsApiKeyAndLimit`, `testValidStoryFollowsTheContract`]
+- Stories come from Writy's REST API, called by WaveSpace's server with an API key; the browser never calls Writy. Contract: `docs/WRITY_API.md` (v1.2). [A `WrityClientTest::testSendsApiKeyAndLimit`, `testValidStoryFollowsTheContract`]
 - Each story shows title, author, date, a short excerpt, the WaveSpace beach it is about (if tagged) and a "Read on Writy" link. [M]
 - Bad data from Writy is cleaned or skipped: no HTML, no `javascript:` links, stories without id/title hidden. [A `testStoriesWithoutIdOrTitleAreSkipped`, `testHtmlIsStrippedAndLongTextShortened`, `testDangerousLinksAndBadFieldsAreDropped`]
 - Only stories that came from WaveSpace, are published in Writy **and** that the author chose to share on WaveSpace (consent, can be withdrawn) are shown. Previews are public; never full texts or private stories. [M]
 - Each beach on the map shows up to 3 stories written about that beach (`beach_id`). [A `testStoryAboutAnotherBeachIsNeverShownOnThisBeach`] [M]
-- If Writy is down, slow (> 10 s), refuses the key or breaks the format, WaveSpace shows the last saved stories (at most 1 hour old) with a notice, or a friendly message – the rest of WaveSpace keeps working. [A `testWhenWrityIsDownTheLastStoriesAreShownAsStale`, `testStoriesOlderThanOneHourAreNotShownWhenWrityIsDown`, `testTimeoutWithoutCacheIsReported`, `testWrongApiKeyIsReported`, `testNonJsonAnswerBreaksTheContract`] [M]
+- If Writy is down, slow (> 10 s), refuses the key or breaks the format, WaveSpace shows a friendly message – never previews older than 60 s (an author may have withdrawn one) – and the rest of WaveSpace keeps working. [A `testExpiredPreviewsAreNotShownWhenWrityIsDown`, `testExpiredPreviewsAreReplacedByLiveOnes`, `testTimeoutWithoutCacheIsReported`, `testWrongApiKeyIsReported`, `testNonJsonAnswerBreaksTheContract`] [M]
 
 ### US8 – Open and close my locker (Assignment 3)
 *As a surfer, I want to open my locker from my phone and close it when I'm done, so that I can start and end a surf session.*
@@ -88,6 +88,7 @@ beaches and the people who surf them.*
 - After closing, "How was your session?" asks for a title and text, styled like Writy's editor; it can be skipped. [M]
 - One reflection per session. "Save" keeps it in WaveSpace only; saving again updates it. [A `ReflectionTest::testOneReflectionPerSessionSavingAgainUpdatesIt`, `testOnlyAfterTheLockerIsClosed`, `testTitleAndBodyAreRequired`]
 - "Save to Writy" saves in WaveSpace first, then sends the user to Writy's import page with a one-time token (random, 30 min, single use). [A `testTokenIsStoredOnlyAsAHash`, `testTokenIsValidForThirtyMinutes`, `testNewTransferCancelsTheOldLink`] [M]
+- If the import failed after Writy may have used the token, the session shows "Not confirmed by Writy" and **Save to Writy again →**, which starts a fresh transfer (a token is never reused). [M]
 - After importing, the user chooses on Writy: continue writing there, or back to WaveSpace. If they stay in Writy, My locker finds out by itself on the next visit. [M]
 - Writy's server fetches it from `GET /api/v1/reflections/{id}` with our API key + the token: 401 bad key, 403 token not for this reflection, 404, 409 reused, 410 expired; no personal data in the answer. [A `ReflectionTest`, `ReflectionApiHttpTest`]
 - Back in WaveSpace, our server asks Writy whether the import happened; then the session shows "Continue writing in Writy →" instead of "Save to Writy" – never a second copy. Edits in Writy are not synced back. [A `testImportedReflectionIsLockedSoNoDuplicateIsCreated`, `WrityClientTest::testImportedReturnsContinueLink`] [M]
