@@ -1,7 +1,8 @@
 # WaveSpace ↔ Writy – integration contract v1.2
 
 **Status:** v1.2. It includes Writy's "proposed contract refinements" (15 Dec 2026) and Writy's four follow-ups
-(16 Dec 2026: no expired previews, fresh transfer after a failed fetch, privacy resets sharing).
+(16 Dec 2026: no expired previews, fresh transfer after a failed fetch, privacy resets sharing), and the answers to
+Writy's questions of 17 Dec 2026 (limits, idempotency retention, final statuses, e-mails in story text: §B0, §C).
 WaveSpace has implemented its side. This document replaces all earlier versions.
 It is written so that a developer, or an AI coding assistant, can implement Writy's side from it directly.
 
@@ -25,7 +26,7 @@ connected to the real Writy. It follows this document exactly and can be used as
 | 8 | Cache | WaveSpace reuses previews for at most **60 s**. After that it never shows them again without asking Writy – also not when Writy is down (then a "waking up" message). A withdrawn preview disappears within 60 s. |
 | 9 | "Update in WaveSpace" | Included, but Writy can only **propose**. The WaveSpace owner confirms it in WaveSpace. Version check, idempotent, no automatic sync (§C). |
 | 10 | Cold starts | Every call has a 10 s timeout and no automatic retry loops. Show a friendly "waking up" message. Retrying means a **fresh transfer** for imports (decision 1); idempotent calls (A2, A3, C) may simply be repeated. Nothing is lost on either side. |
-| 11 | Keys | **WaveSpace keeps its current key** (§1): it is a school project and the risk is accepted. Writy may keep or renew its own key. |
+| 11 | Keys | **Fresh keys for both directions** (§1). WaveSpace's key from the first brief is retired and no longer accepted. |
 | 12 | Private resets sharing | Making a story private **removes** its WaveSpace sharing permission. Republishing does **not** share it again; the author must opt in again. |
 
 ## 1. Credentials
@@ -34,8 +35,8 @@ connected to the real Writy. It follows this document exactly and can be used as
   - `WAVESPACE_API_KEY`: what Writy sends **to WaveSpace**.
   - `WRITY_API_KEY`: what WaveSpace sends **to Writy**.
 - Keys live **only** in environment variables (Render → Environment). They never go in this document, a repository,
-  an AI prompt or the report. WaveSpace keeps the key it already sent (it appeared in the first brief; we accept
-  that risk for this school project, and renewing it later is only an environment change, no code change).
+  an AI prompt or the report. Both teams use **fresh keys** for v1.2 and exchange them privately.
+  WaveSpace's key from the first brief is retired and no longer accepted.
 - HTTPS only. Bounded requests: 10 s timeout, answers ≤ 1 MB. Never follow redirects with a key attached. Validate every answer before using it.
 
 ---
@@ -147,7 +148,8 @@ opt in again.
     "url": "https://writingdemo.onrender.com/?page=story&id=42",
     "beach_id": 3 } ] }
 ```
-- `excerpt`: plain text, **at most 280 characters**. **Never the full body**, e-mails or private stories.
+- `excerpt`: plain text, **at most 280 characters**. **Never the full body**, account data (e-mail addresses, passwords) or private stories.
+  The e-mail rule is about **account information**. Text the author wrote in a story they chose to publish and share is passed on as written.
 - `author.name`: the display name the author agreed to show.
 - `url` opens Writy's (authenticated) community reader.
 - Newest first.
@@ -158,6 +160,19 @@ opt in again.
 ## B. WaveSpace API (WaveSpace implements, Writy calls)
 
 `Authorization: Bearer <WAVESPACE_API_KEY>`. Errors always look like `{"error": {"code": "...", "message": "...", …}}`.
+
+### B0. Limits (all WaveSpace endpoints)
+
+| What | Limit | Otherwise |
+|---|---|---|
+| `reflection_id`, `update_id`, `transfer_id`, `version` / `expected_version` | positive 32-bit integer (1 … 2 147 483 647) | 404 (in the path) / 422 `invalid` (in the body) |
+| `title` | 1–200 characters (after trimming) | 422 `invalid` |
+| `body` | 1–20 000 characters (after trimming) | 422 `invalid` |
+| request body | 256 KB (262 144 bytes) | 413 `too_large` |
+| `Idempotency-Key` | 8–100 characters: letters, digits, `_ . : -` | 422 `invalid` |
+
+`transfer_id` is unique (database primary key); every "Save to Writy" creates a new one. Both `reflection_id` and
+`transfer_id` are validated on every call, and a PATCH is accepted only for a `transfer_id` that imported that reflection.
 
 ### B1. `GET https://wavespace-v2.onrender.com/api/v1/reflections/{reflection_id}`
 
@@ -210,6 +225,10 @@ Headers: `Authorization: Bearer <WAVESPACE_API_KEY>`, `Idempotency-Key: <8–100
 - `expected_version`: the WaveSpace `version` the edit is based on (from B1, or from the last applied update).
 - `return_url`: optional, must be on Writy's domain.
 - **Same Idempotency-Key + same body** returns the same proposal (200). Use the same key when you retry after a timeout.
+  This works **at any time, also after the owner approved or rejected it**: you get the same `update_id` with its current
+  (final) status. It never creates a second proposal and never applies anything again.
+- **Retention:** idempotency keys and update statuses are kept as long as the reflection exists in WaveSpace (they are
+  deleted only together with the reflection).
 
 **202 Accepted** (first time) / **200** (retry):
 ```json
@@ -227,6 +246,7 @@ Then **redirect the user's browser to `confirm_url`**. WaveSpace shows the curre
 | 403 | `not_linked` | this reflection was not imported with that `transfer_id` |
 | 404 | `not_found` | no such reflection |
 | 409 | `version_conflict` | `expected_version` is old. The body includes `"current_version": n`. Nothing was overwritten. |
+| 413 | `too_large` | request body over 256 KB |
 | 422 | `invalid` / `idempotency_key_reused` | bad fields, or the key was already used for different content |
 
 ### C2. `GET https://wavespace-v2.onrender.com/api/v1/reflection-updates/{update_id}` (Writy's server)
@@ -239,7 +259,11 @@ Returns the same object as above. `status` is one of:
 - `superseded`: a newer proposal replaced it.
 - `expired`: the owner did not decide within 30 minutes.
 
-Call it when the user comes back with `wavespace_update=…`, and report the **confirmed** result.
+**Final statuses are permanent:** `applied`, `rejected`, `conflict`, `superseded` and `expired` never change again.
+An `applied` update **always** increases the WaveSpace version by exactly 1 (`applied_version = base_version + 1`).
+
+Call it when the user comes back with `wavespace_update=…`, and report the **confirmed** result. Checking automatically on
+return, or with an explicit **"Check update status"** button, are both fine: the status is kept, so it can be asked any time.
 If WaveSpace is unavailable, the writing stays safe in Writy; say so and offer a retry.
 
 ---
@@ -272,5 +296,5 @@ v1.1 only adds fields and endpoints to v1.0 (`version`, `updated_at`, C1, C2). v
 
 ## F. What we need from Writy
 1. Confirmation of v1.2 (or the changes you want).
-2. The API key WaveSpace should send (`WRITY_API_KEY`) and your API URL, exchanged privately. WaveSpace's key stays the same.
+2. The fresh API key WaveSpace should send (`WRITY_API_KEY`), exchanged privately. WaveSpace sends its fresh key the same way.
 3. A message when A1–A3 (and C, if you build it) are live, so we can run section E together.

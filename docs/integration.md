@@ -69,9 +69,11 @@ Rules
 ## 4. Security
 
 - Separate keys per direction, only in Render environment variables: `WAVESPACE_API_KEY` (incoming), `WRITY_API_KEY`
-  (outgoing), plus `WRITY_API_URL` and `WAVESPACE_URL`. The incoming key was published in the first brief (public repo history); WaveSpace accepted that risk for this
-  school project. Rotating it = changing `WAVESPACE_API_KEY` on Render and telling Writy, no code change.
+  (outgoing), plus `WRITY_API_URL` and `WAVESPACE_URL`. The first incoming key was published in the first brief (public repo history), so it was
+  replaced with a fresh one for v1.2 (17 Dec 2026). Rotating = changing `WAVESPACE_API_KEY` on Render and telling Writy, no code change.
 - Incoming key compared with `hash_equals`, checked **before** anything else, so a wrong key never uses up a token.
+- Input limits (contract §B0): IDs and versions must be positive 32-bit integers (checked before any SQL, so a huge id is a
+  404/422, never a database error), title ≤ 200, body ≤ 20 000 characters, request body ≤ 256 KB (413).
 - Tokens: `random_bytes(32)`, stored as SHA-256, 30 min, single use (check-and-use in one `UPDATE`); a new transfer cancels older ones.
   They travel in a header (`X-Transfer-Token`), never in our logs. Writy moves the token from its URL into its session. JSON responses send `Referrer-Policy: no-referrer`.
 - An update from Writy needs: the key, a `transfer_id` that really imported this reflection, the right version, **and** the
@@ -117,7 +119,7 @@ Run: `composer test`. With HTTP tests: start the local server (see `tests/Reflec
 | Update: version conflicts, idempotent retries, superseded, expired, wrong transfer, validation | 7 more `ReflectionUpdateTest` tests + HTTP `testUpdateInWaveSpaceOverHttp` | ✅ |
 | Writy slow / down / junk / previews > 60 s / not https | `WrityClientTest` (23 tests), `testWrityBeingDownNeverLosesTheReflection` | ✅ |
 | Regression booking + payment | `LockerTest`, `BookingFlowTest`, `StaffTest`, `PricingTest` | ✅ |
-| **Total** | `composer test` with HTTP tests | **95 tests, 226 assertions, all passing** |
+| **Total** | `composer test` with HTTP tests | **98 tests, 238 assertions, all passing** |
 | Against the real Writy | `WRITY_API_URL` + `WRITY_API_KEY` on Render, joint tests in `WRITY_API.md` §E | ⏳ when Writy's side is live |
 
 Browser end-to-end (headless Chrome, 1280 px and 375 px, stand-in Writy):

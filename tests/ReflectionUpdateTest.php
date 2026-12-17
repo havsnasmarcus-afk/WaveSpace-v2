@@ -127,6 +127,26 @@ final class ReflectionUpdateTest extends SessionTestCase
         $this->assertSame([422, 'idempotency_key_reused'], [$e->status, $e->errorCode]);
     }
 
+    public function testRetryAfterTheDecisionReturnsTheFinalStatus(): void
+    {
+        $id = $this->propose()['update']['update_id'];
+        $this->assertSame('applied', ReflectionService::decideUpdate($this->pdo, $this->owner, $id, true)['status']);
+        $again = $this->propose();                         // same key, same content, after the owner said yes
+        $this->assertFalse($again['created']);
+        $this->assertSame([$id, 'applied', 2], [$again['update']['update_id'], $again['update']['status'], $again['update']['applied_version']]);
+        // a final status never changes again
+        $this->assertSame('applied', ReflectionService::decideUpdate($this->pdo, $this->owner, $id, false)['status']);
+        $this->assertSame(2, (int) $this->reflection()['version']);
+    }
+
+    public function testIdsAndVersionsMustFitInPositive32Bit(): void
+    {
+        foreach ([['transfer_id' => 2147483648], ['expected_version' => 2147483648], ['transfer_id' => -1], ['expected_version' => 0]] as $bad) {
+            $e = $this->problem(fn () => $this->propose($bad));
+            $this->assertSame([422, 'invalid'], [$e->status, $e->errorCode], json_encode($bad));
+        }
+    }
+
     public function testNewerProposalReplacesTheOlderOne(): void
     {
         $old = $this->propose([], 'key-old00000')['update']['update_id'];

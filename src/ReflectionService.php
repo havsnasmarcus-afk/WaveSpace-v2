@@ -31,6 +31,10 @@ final class ReflectionService
     public const UPDATE_TTL_MINUTES = 30;       // how long an "Update in WaveSpace" proposal waits for the owner
     public const MAX_TITLE = 200;
     public const MAX_BODY = 20000;
+    /** IDs and versions are PostgreSQL INTEGER: positive 32-bit. Anything bigger is rejected, never sent to the DB. */
+    public const MAX_ID = 2147483647;
+    /** Largest request body accepted from Writy (a 20 000-character body fits easily). */
+    public const MAX_REQUEST_BYTES = 262144;
 
     /**
      * Creates or updates the reflection of a CLOSED session that belongs to the user.
@@ -199,8 +203,8 @@ final class ReflectionService
      */
     public static function requestUpdate(PDO $pdo, int $reflectionId, array $in, string $idempotencyKey, ?string $returnUrl): array
     {
-        $transferId = filter_var($in['transfer_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-        $expected   = filter_var($in['expected_version'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        $transferId = filter_var($in['transfer_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => ReflectionService::MAX_ID]]);
+        $expected   = filter_var($in['expected_version'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => ReflectionService::MAX_ID]]);
         $title = is_string($in['title'] ?? null) ? trim($in['title']) : '';
         $body  = is_string($in['body'] ?? null) ? trim($in['body']) : '';
         $problems = [];

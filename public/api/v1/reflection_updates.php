@@ -14,7 +14,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
     v1_error(405, 'method_not_allowed', 'Use GET.');
 }
 api_key_auth();
-$id = filter_var($_GET['id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+$id = filter_var($_GET['id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => ReflectionService::MAX_ID]]);
 try {
     if (!$id) {
         throw new ApiProblem(404, 'not_found', 'Update request not found.');

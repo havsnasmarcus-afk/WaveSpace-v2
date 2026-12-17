@@ -89,6 +89,17 @@ final class ReflectionApiHttpTest extends SessionTestCase
     {
         $this->assertSame(404, $this->get('/api/v1/reflections/999999999', $this->auth())[0]);
         $this->assertSame(404, $this->get('/api/v1/reflections/0', $this->auth())[0]);
+        // bigger than a 32-bit integer: a clean 404, never a database error
+        $this->assertSame(404, $this->get('/api/v1/reflections/2147483648', $this->auth())[0]);
+        $this->assertSame(404, $this->get('/api/v1/reflection-updates/99999999999', ['Authorization: Bearer ' . $this->key])[0]);
+    }
+
+    public function testTooLargeRequestIsRefused(): void
+    {
+        [$s, $j] = $this->get("/api/v1/reflections/{$this->reflectionId}",
+            ['Authorization: Bearer ' . $this->key, 'Idempotency-Key: big-12345678'], 'PATCH',
+            ['transfer_id' => 1, 'title' => 'x', 'body' => str_repeat('a', ReflectionService::MAX_REQUEST_BYTES), 'expected_version' => 1]);
+        $this->assertSame([413, 'too_large'], [$s, $j['error']['code']]);
     }
 
     // ---- PATCH /api/v1/reflections/{id} + GET /api/v1/reflection-updates/{id} (US10) ----------
