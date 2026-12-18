@@ -71,6 +71,8 @@ Rules
 - Separate keys per direction, only in Render environment variables: `WAVESPACE_API_KEY` (incoming), `WRITY_API_KEY`
   (outgoing), plus `WRITY_API_URL` and `WAVESPACE_URL`. The first incoming key was published in the first brief (public repo history), so it was
   replaced with a fresh one for v1.2 (17 Dec 2026). Rotating = changing `WAVESPACE_API_KEY` on Render and telling Writy, no code change.
+- Logs never contain reflection text: Apache logs only method + path; the API error log uses `ws_safe_log_message()`,
+  which drops PostgreSQL's `DETAIL: Failing row contains (…)` and caps the line at 300 characters (ConfigTest).
 - Incoming key compared with `hash_equals`, checked **before** anything else, so a wrong key never uses up a token.
 - Input limits (contract §B0): IDs and versions must be positive 32-bit integers (checked before any SQL, so a huge id is a
   404/422, never a database error), title ≤ 200, body ≤ 20 000 characters, request body ≤ 256 KB (413).
@@ -119,7 +121,7 @@ Run: `composer test`. With HTTP tests: start the local server (see `tests/Reflec
 | Update: version conflicts, idempotent retries, superseded, expired, wrong transfer, validation | 7 more `ReflectionUpdateTest` tests + HTTP `testUpdateInWaveSpaceOverHttp` | ✅ |
 | Writy slow / down / junk / previews > 60 s / not https | `WrityClientTest` (23 tests), `testWrityBeingDownNeverLosesTheReflection` | ✅ |
 | Regression booking + payment | `LockerTest`, `BookingFlowTest`, `StaffTest`, `PricingTest` | ✅ |
-| **Total** | `composer test` with HTTP tests | **98 tests, 238 assertions, all passing** |
+| **Total** | `composer test` with HTTP tests | **99 tests, 243 assertions, all passing** |
 | Against the real Writy | `WRITY_API_URL` + `WRITY_API_KEY` on Render, joint tests in `WRITY_API.md` §E | ⏳ when Writy's side is live |
 
 Browser end-to-end (headless Chrome, 1280 px and 375 px, stand-in Writy):

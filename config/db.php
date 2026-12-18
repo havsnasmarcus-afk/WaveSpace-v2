@@ -60,6 +60,18 @@ function ws_parse_database_url(string $url): array
     return ['dsn' => $dsn, 'user' => rawurldecode($p['user'] ?? ''), 'pass' => rawurldecode($p['pass'] ?? '')];
 }
 
+/**
+ * Error text that is safe for the server log: never user content.
+ * PostgreSQL adds "DETAIL: Failing row contains (…)" / "Key (…)=(…)" with the row's values (which could be a
+ * reflection or a proposal from Writy), so everything from DETAIL on is dropped, and the line is capped.
+ */
+function ws_safe_log_message(string $message): string
+{
+    $message = preg_replace('/\s*(DETAIL|HINT|CONTEXT):.*$/s', '', $message) ?? '';
+    $message = preg_replace('/\s+/', ' ', $message) ?? '';
+    return mb_substr(trim($message), 0, 300);
+}
+
 function ws_debug(): bool
 {
     return (bool) (ws_config()['debug'] ?? false);

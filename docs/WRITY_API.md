@@ -229,6 +229,12 @@ Headers: `Authorization: Bearer <WAVESPACE_API_KEY>`, `Idempotency-Key: <8–100
   (final) status. It never creates a second proposal and never applies anything again.
 - **Retention:** idempotency keys and update statuses are kept as long as the reflection exists in WaveSpace (they are
   deleted only together with the reflection).
+- **Not sure whether it went through?** First check the existing proposal (C2 with the stored `update_id`, or the same
+  PATCH with the **same** Idempotency-Key, which returns it). Only send a new proposal with a new key when you know the
+  previous one is final.
+- **Logging:** the proposed title and text are stored only in the `reflection_updates` table (needed to show the owner
+  what changes). They are never written to API or error logs: the web server logs only the request line (method + path,
+  no bodies, no headers), and WaveSpace's error log strips every database row detail.
 
 **202 Accepted** (first time) / **200** (retry):
 ```json

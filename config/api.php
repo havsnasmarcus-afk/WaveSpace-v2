@@ -8,7 +8,7 @@ ob_start();
 
 // Registered BEFORE loading the rest, so even a failure while loading config comes back as clean JSON.
 set_exception_handler(function (Throwable $t): void {
-    error_log('WaveSpace API error: ' . get_class($t) . ': ' . $t->getMessage());
+    error_log('WaveSpace API error: ' . get_class($t) . ': ' . (function_exists('ws_safe_log_message') ? ws_safe_log_message($t->getMessage()) : 'while loading config'));   // never request bodies
     $code  = 'server';
     $msg   = 'Something went wrong on the server. Please try again in a moment.';
     $state = (string) $t->getCode();

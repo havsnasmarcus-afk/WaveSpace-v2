@@ -81,7 +81,7 @@ macOS · PHP 8.6 · PostgreSQL 16 · PHPUnit 9.6 · fresh `wavespace_test` from 
 
 ```
 WS_API_BASE=http://127.0.0.1:8099 WS_API_KEY=testkey composer test
-OK (98 tests, 238 assertions)          ← after contract v1.2
+OK (99 tests, 243 assertions)          ← after contract v1.2
 composer test   (no server)
 OK, 90 tests run, 5 HTTP tests skipped
 ```
